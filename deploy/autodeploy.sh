@@ -23,7 +23,13 @@ rm -rf app.new && mkdir app.new
 tar xzf dl/new.tgz -C app.new --strip-components=1 || { log "bad archive"; rm -rf app.new; exit 0; }
 [ -f app.new/server.js ] || { log "archive has no server.js"; rm -rf app.new; exit 0; }
 
-restart() { pkill -f "^/home/goju/jh/node/bin/node server.js" 2>/dev/null; }   # cron's start.sh relaunches it
+# Next renames its process to "next-server", so find the app by the port it listens on.
+# cron's start.sh relaunches it within a minute.
+restart() {
+  local pid
+  pid=$(ss -ltnp 2>/dev/null | grep '127.0.0.1:3300' | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
+  [ -n "$pid" ] && kill "$pid" 2>/dev/null
+}
 healthy() {
   for _ in $(seq 1 24); do
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:3300/login)
