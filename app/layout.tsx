@@ -1,23 +1,21 @@
 import type { Metadata } from "next";
-import Nav from "@/components/Nav";
+import Shell from "@/components/Shell";
+import { currentUser } from "@/lib/auth";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Job Hunter — personal job-hunting assistant",
-  description:
-    "Upload your CV, match jobs from free RSS feeds, scrape contact emails, and send approved application emails.",
+  title: "Job Hunter",
+  description: "Find remote jobs, write a personal email for each one, and send them at a steady pace.",
+  robots: { index: false, follow: false },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export const dynamic = "force-dynamic";
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const user = await currentUser();
   return (
     <html lang="en">
-      <body>
-        <Nav />
-        <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
-        <footer className="mx-auto max-w-6xl px-4 pb-8 text-center text-xs text-slate-400">
-          Job Hunter — nothing is ever emailed without your approval.
-        </footer>
-      </body>
+      <body>{user ? <Shell name={user.name}>{children}</Shell> : children}</body>
     </html>
   );
 }

@@ -1,270 +1,131 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ago, api } from "@/lib/client";
 
-interface Job {
-  id: string;
-  title: string;
-  company: string;
-  link: string;
-  pubDate: string;
-  source: string;
-  description: string;
-  emails: string[];
-  emailSource: "posting" | "apply-page" | "none";
-  location: string;
-  remote: boolean;
-  salary: string;
-  score: number;
-  matchedSkills: string[];
-  status: string;
+interface Row {
+  id: string; title: string; company: string; link: string; pubDate: string; source: string;
+  snippet: string; location: string; remote: boolean; salary: string; score: number; matchedSkills: string[];
+  status: string; emails: string[]; duplicate: string | null; hasDraft: boolean;
+  verdict: { eligible: boolean; reasons: string[]; warns: string[]; email: string | null };
 }
+interface Resp { total: number; ready: number; jobs: Row[]; page: number; size: number; lastRefreshAt: string | null; hasProfile: boolean }
 
-interface LinkedInSearch {
-  label: string;
-  url: string;
-}
+const TABS = [
+  { id: "ready", label: "Ready" },
+  { id: "email", label: "Has email" },
+  { id: "all", label: "All" },
+  { id: "sent", label: "Sent" },
+];
 
-export default function JobsPage() {
-  const [jobs, setJobs] = useState<Job[]>([]);
+export default function Jobs() {
+  const [filter, setFilter] = useState("ready");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [minScore, setMinScore] = useState(0);
-  const [onlyWithEmail, setOnlyWithEmail] = useState(false);
-  const [query, setQuery] = useState("");
-  const [hasProfile, setHasProfile] = useState(false);
-  const [linkedin, setLinkedin] = useState<LinkedInSearch[]>([]);
-  const [lastRefreshAt, setLastRefreshAt] = useState<string | null>(null);
+  const [note, setNote] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [jobsRes, liRes] = await Promise.all([
-      fetch("/api/jobs"),
-      fetch("/api/linkedin"),
-    ]);
-    const data = await jobsRes.json();
-    const li = await liRes.json();
-    setJobs(data.jobs ?? []);
-    setHasProfile(Boolean(data.hasProfile));
-    setLastRefreshAt(data.lastRefreshAt ?? null);
-    setLinkedin(li.searches ?? []);
-    setLoading(false);
-  }, []);
+    try {
+      setData(await api<Resp>(`/api/jobs?filter=${filter}&q=${encodeURIComponent(q)}&page=${page}&size=25`));
+    } finally { setLoading(false); }
+  }, [filter, q, page]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q]);
 
   async function refresh() {
-    setRefreshing(true);
-    setNotice("");
-    const res = await fetch("/api/jobs?refresh=1");
-    const data = await res.json();
-    setJobs(data.jobs ?? []);
-    setLastRefreshAt(data.refreshedAt ?? null);
-    setNotice(
-      `Fetched ${data.fetched ?? 0} items from all sources. ${data.added ?? 0} new jobs added` +
-        (data.enriched ? `, ${data.enriched} contact email(s) found on apply pages` : "") +
-        (data.errors?.length ? `. ${data.errors.length} source(s) failed.` : ".")
-    );
-    setRefreshing(false);
+    setNote("Fetching from all sources...");
+    try {
+      const r = await api<{ refresh: { added: number; errors: unknown[] } }>("/api/jobs?refresh=1&size=5");
+      setNote(`${r.refresh.added} new jobs${r.refresh.errors.length ? `, ${r.refresh.errors.length} source errors` : ""}.`);
+      load();
+    } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); }
   }
 
-  async function createDraft(job: Job) {
-    const res = await fetch("/api/drafts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jobId: job.id }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setNotice(`⚠️ ${data.error ?? "Could not create draft."}`);
-      return;
-    }
-    setNotice(`✅ Draft created for ${job.company} — review it on the Drafts page.`);
-    setJobs((js) => js.map((j) => (j.id === job.id ? { ...j, status: "draft" } : j)));
+  async function draft(j: Row) {
+    setNote("");
+    try {
+      await api("/api/drafts", { json: { jobId: j.id } });
+      setNote(`Draft written for ${j.company}. Review it in the outbox.`);
+      load();
+    } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); }
   }
 
-  async function skip(job: Job) {
-    await fetch("/api/jobs", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: job.id, status: "skipped" }),
-    });
-    setJobs((js) => js.map((j) => (j.id === job.id ? { ...j, status: "skipped" } : j)));
+  async function skip(j: Row) {
+    await api("/api/jobs", { method: "PATCH", json: { id: j.id, status: "skipped" } });
+    load();
   }
 
-  const filtered = useMemo(() => {
-    return jobs.filter((j) => {
-      if (j.status === "skipped") return false;
-      if (j.score < minScore) return false;
-      if (onlyWithEmail && j.emails.length === 0) return false;
-      if (query) {
-        const q = query.toLowerCase();
-        if (!`${j.title} ${j.company} ${j.description}`.toLowerCase().includes(q)) return false;
-      }
-      return true;
-    });
-  }, [jobs, minScore, onlyWithEmail, query]);
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Matched jobs</h1>
-          <p className="text-slate-500">
-            Jobs from free RSS feeds, scored against your CV skills. Highest match first.
-          </p>
+          <h1 className="h1">Jobs</h1>
+          <p className="sub">{data ? `${data.ready} ready to apply · updated ${ago(data.lastRefreshAt)}` : " "}</p>
         </div>
-        <button
-          onClick={refresh}
-          disabled={refreshing}
-          className="rounded bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          {refreshing ? "Fetching feeds…" : "↻ Refresh from RSS"}
-        </button>
+        <button className="btn-ghost" onClick={refresh}>Refresh now</button>
       </div>
+      {note && <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{note}</p>}
 
-      {!hasProfile && (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm">
-          No CV uploaded yet — jobs are shown unscored.{" "}
-          <a href="/cv" className="font-semibold underline">Upload your CV</a> to enable matching.
-        </div>
-      )}
-
-      {lastRefreshAt && (
-        <p className="text-xs text-slate-400">
-          Last auto/manual refresh: {new Date(lastRefreshAt).toLocaleString()} · auto-refreshes every 30 min while the server runs, plus hourly on Vercel.
-        </p>
-      )}
-
-      {/* LinkedIn — manual links, no scraping (LinkedIn blocks automation). */}
-      <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 shadow-sm">
-        <h2 className="font-semibold">🔗 LinkedIn — check manually</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          LinkedIn has no public RSS feed and blocks automated access, so these searches open in
-          LinkedIn (logged in) and you apply there by hand. Built from your CV keywords.
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {linkedin.map((s) => (
-            <a
-              key={s.url}
-              href={s.url}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100"
-            >
-              {s.label} ↗
-            </a>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+          {TABS.map((t) => (
+            <button key={t.id} onClick={() => { setFilter(t.id); setPage(1); }}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${filter === t.id ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+              {t.label}
+            </button>
           ))}
         </div>
+        <input className="input max-w-xs" placeholder="Search title, company, skill" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
       </div>
 
-      {notice && (
-        <div className="rounded-xl border bg-white p-3 text-sm shadow-sm">{notice}</div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-white p-3 shadow-sm">
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search title, company, keywords…"
-          className="min-w-56 flex-1 rounded border px-3 py-2 text-sm"
-        />
-        <label className="flex items-center gap-2 text-sm">
-          Min match
-          <select value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} className="rounded border px-2 py-1.5">
-            <option value={0}>Any</option>
-            <option value={20}>20%+</option>
-            <option value={40}>40%+</option>
-            <option value={60}>60%+</option>
-          </select>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={onlyWithEmail} onChange={(e) => setOnlyWithEmail(e.target.checked)} />
-          Only with contact email
-        </label>
-      </div>
-
-      {loading ? (
-        <p className="text-slate-500">Loading…</p>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-xl border bg-white p-6 text-center text-slate-500 shadow-sm">
-          No jobs match these filters yet. Press “Refresh from RSS” to fetch the latest feeds.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filtered.map((job) => (
-            <article key={job.id} className="rounded-xl border bg-white p-4 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <a href={job.link} target="_blank" rel="noreferrer" className="text-lg font-semibold hover:underline">
-                    {job.title}
-                  </a>
-                  <p className="text-sm text-slate-500">
-                    {job.company} · {job.source}
-                    {job.location ? ` · ${job.location}` : ""}
-                    {job.remote ? " · 🌍 Remote" : ""}
-                    {job.salary ? ` · 💰 ${job.salary}` : ""}
-                    {job.pubDate ? ` · ${new Date(job.pubDate).toLocaleDateString()}` : ""}
-                  </p>
+      {loading && !data ? <p className="sub">Loading...</p> : (
+        <ul className="space-y-3">
+          {data?.jobs.map((j) => (
+            <li key={j.id} className="card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <a href={j.link} target="_blank" rel="noreferrer" className="text-base font-semibold hover:text-indigo-700">{j.title}</a>
+                  <p className="sub">{j.company} · {j.source}{j.pubDate ? ` · ${ago(j.pubDate)}` : ""}{j.salary ? ` · ${j.salary}` : ""}</p>
                 </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    job.score >= 40 ? "bg-green-100 text-green-800" : job.score >= 20 ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {job.score}% match
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="badge bg-indigo-50 text-indigo-700">{j.score}% match</span>
+                  {j.remote && <span className="badge bg-emerald-50 text-emerald-700">Remote</span>}
+                  {j.status === "sent" && <span className="badge bg-slate-900 text-white">Sent</span>}
+                </div>
               </div>
-
-              <p className="mt-2 line-clamp-3 text-sm text-slate-600">{job.description}</p>
-
-              {job.matchedSkills.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  {job.matchedSkills.map((s) => (
-                    <span key={s} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{s}</span>
-                  ))}
+              <p className="mt-2 line-clamp-2 text-sm text-slate-600">{j.snippet}</p>
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {j.matchedSkills.slice(0, 6).map((s) => <span key={s} className="badge bg-slate-100 text-slate-600">{s}</span>)}
+                {j.verdict.email && <span className="badge bg-sky-50 text-sky-700">{j.verdict.email}</span>}
+                {j.verdict.warns.map((w) => <span key={w} className="badge bg-amber-50 text-amber-700">{w}</span>)}
+                {j.duplicate && <span className="badge bg-rose-50 text-rose-700">{j.duplicate}</span>}
+                {!j.verdict.eligible && j.verdict.reasons.map((r) => <span key={r} className="badge bg-slate-100 text-slate-500">{r}</span>)}
+              </div>
+              {j.status !== "sent" && (
+                <div className="mt-4 flex gap-2">
+                  <button className="btn-primary !py-1.5" disabled={!j.verdict.email || j.hasDraft} onClick={() => draft(j)}>
+                    {j.hasDraft ? "Draft exists" : "Write email"}
+                  </button>
+                  <a href={j.link} target="_blank" rel="noreferrer" className="btn-ghost !py-1.5">Open posting</a>
+                  <button className="btn-ghost !py-1.5" onClick={() => skip(j)}>Skip</button>
                 </div>
               )}
-
-              <p className="mt-2 text-sm">
-                {job.emails.length > 0 ? (
-                  <>📧 Contact: <span className="font-mono text-xs">{job.emails.join(", ")}</span>{" "}
-                    <span className="text-xs text-slate-400">
-                      (found {job.emailSource === "apply-page" ? "on the apply page" : "in the posting"})
-                    </span></>
-                ) : (
-                  <span className="text-slate-400">No contact email found — apply via the job link.</span>
-                )}
-              </p>
-
-              <div className="mt-3 flex flex-wrap gap-2">
-                <span className="rounded-full bg-slate-100 px-2 py-1 text-xs uppercase tracking-wide text-slate-500">
-                  {job.status}
-                </span>
-                {job.status === "found" && (
-                  <>
-                    <button
-                      onClick={() => createDraft(job)}
-                      disabled={job.emails.length === 0}
-                      title={job.emails.length === 0 ? "No email found — apply via the link instead" : "Create an application email draft"}
-                      className="rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
-                    >
-                      ✉️ Create email draft
-                    </button>
-                    <button onClick={() => skip(job)} className="rounded border px-3 py-1.5 text-xs font-semibold">
-                      Skip
-                    </button>
-                  </>
-                )}
-                <a href={job.link} target="_blank" rel="noreferrer" className="rounded border px-3 py-1.5 text-xs font-semibold">
-                  View posting ↗
-                </a>
-              </div>
-            </article>
+            </li>
           ))}
+          {data?.jobs.length === 0 && <li className="card p-8 text-center sub">Nothing here. Try another tab or refresh.</li>}
+        </ul>
+      )}
+
+      {data && data.total > data.size && (
+        <div className="flex items-center justify-between">
+          <button className="btn-ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
+          <span className="sub">Page {page} of {pages} · {data.total} jobs</span>
+          <button className="btn-ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button>
         </div>
       )}
     </div>

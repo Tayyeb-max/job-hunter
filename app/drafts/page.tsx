@@ -1,181 +1,139 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { ago, api } from "@/lib/client";
 
-interface Draft {
-  id: string;
-  jobId: string;
-  jobTitle: string;
-  company: string;
-  to: string;
-  subject: string;
-  body: string;
-  status: "draft" | "sent";
-  createdAt: string;
-  sentAt: string | null;
+interface D {
+  id: string; jobTitle: string; company: string; to: string; subject: string; body: string;
+  status: "draft" | "queued" | "sent" | "failed"; createdAt: string; sentAt: string | null; error?: string | null;
 }
 
-export default function DraftsPage() {
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState("");
-  const [editing, setEditing] = useState<Record<string, Partial<Draft>>>({});
-  const [sending, setSending] = useState<string | null>(null);
+const TABS: { id: string; label: string }[] = [
+  { id: "draft", label: "Drafts" },
+  { id: "queued", label: "Queued" },
+  { id: "sent", label: "Sent" },
+  { id: "failed", label: "Failed" },
+];
 
-  useEffect(() => {
-    fetch("/api/drafts")
-      .then((r) => r.json())
-      .then((d) => {
-        setDrafts(d.drafts ?? []);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
+export default function Outbox() {
+  const [tab, setTab] = useState("draft");
+  const [all, setAll] = useState<D[]>([]);
+  const [meta, setMeta] = useState({ perDay: 0, delaySec: 0 });
+  const [open, setOpen] = useState<string | null>(null);
+  const [edit, setEdit] = useState<Record<string, Partial<D>>>({});
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await api<{ drafts: D[]; settings: { perDay: number; delaySec: number } }>("/api/drafts");
+    setAll(r.drafts);
+    setMeta(r.settings);
   }, []);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
 
-  function edit(id: string, patch: Partial<Draft>) {
-    setEditing((e) => ({ ...e, [id]: { ...(e[id] ?? {}), ...patch } }));
+  const counts = (id: string) => all.filter((d) => d.status === id).length;
+  const list = all.filter((d) => d.status === tab);
+
+  async function act(d: D, action: string) {
+    setNote("");
+    try {
+      const patch = edit[d.id];
+      if (patch && Object.keys(patch).length) await api(`/api/drafts/${d.id}`, { method: "PATCH", json: patch });
+      await api(`/api/drafts/${d.id}`, { json: { action } });
+      setNote(action === "send" ? `Sent to ${d.to}.` : action === "queue" ? "Queued." : "Done.");
+      setEdit((e) => { const n = { ...e }; delete n[d.id]; return n; });
+      await load();
+    } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); }
   }
 
-  async function save(id: string) {
-    const patch = editing[id];
-    if (!patch) return;
-    const res = await fetch(`/api/drafts/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setNotice(`⚠️ ${data.error ?? "Could not save."}`);
-      return;
+  async function remove(d: D) {
+    await api(`/api/drafts/${d.id}`, { method: "DELETE" });
+    load();
+  }
+
+  async function runNow() {
+    try {
+      const r = await api<{ result: string }>("/api/drafts", { json: { action: "run" } });
+      setNote(`Sender: ${r.result}`);
+      load();
+    } catch (e) { setNote(e instanceof Error ? e.message : "Failed."); }
+  }
+
+  async function queueAll() {
+    const ds = all.filter((d) => d.status === "draft");
+    let ok = 0, blocked = 0;
+    for (const d of ds) {
+      try { await api(`/api/drafts/${d.id}`, { json: { action: "queue" } }); ok++; } catch { blocked++; }
     }
-    setDrafts((ds) => ds.map((d) => (d.id === id ? data.draft : d)));
-    setEditing((e) => {
-      const next = { ...e };
-      delete next[id];
-      return next;
-    });
-    setNotice("✅ Draft saved.");
+    setNote(`${ok} queued${blocked ? `, ${blocked} blocked as duplicates` : ""}.`);
+    load();
   }
 
-  async function send(id: string) {
-    if (!window.confirm("Send this email now? Your CV will be attached. This cannot be undone.")) return;
-    // Save any unsaved edits first.
-    if (editing[id]) await save(id);
-    setSending(id);
-    const res = await fetch(`/api/drafts/${id}`, { method: "POST" });
-    const data = await res.json();
-    setSending(null);
-    if (!res.ok) {
-      setNotice(`⚠️ ${data.error ?? "Send failed."}`);
-      return;
-    }
-    setDrafts((ds) =>
-      ds.map((d) => (d.id === id ? { ...d, status: "sent", sentAt: new Date().toISOString() } : d))
-    );
-    setNotice(`✅ Email sent (message ${data.messageId ?? ""}). The job is now marked "sent".`);
-  }
-
-  const pending = drafts.filter((d) => d.status === "draft");
-  const sent = drafts.filter((d) => d.status === "sent");
+  const val = (d: D, k: "to" | "subject" | "body") => (edit[d.id]?.[k] as string | undefined) ?? d[k];
+  const set = (d: D, k: "to" | "subject" | "body", v: string) => setEdit((e) => ({ ...e, [d.id]: { ...e[d.id], [k]: v } }));
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold">Drafts &amp; Outbox</h1>
-        <p className="text-slate-500">
-          Every application email waits here for your review. Edit it, then press{" "}
-          <strong>Approve &amp; Send</strong> — nothing is sent automatically, ever.
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="h1">Outbox</h1>
+          <p className="sub">Queued mails go out one at a time, every {meta.delaySec}s, max {meta.perDay} a day.</p>
+        </div>
+        <div className="flex gap-2">
+          {tab === "draft" && counts("draft") > 0 && <button className="btn-primary" onClick={queueAll}>Queue all drafts</button>}
+          <button className="btn-ghost" onClick={runNow}>Send next now</button>
+        </div>
+      </div>
+      {note && <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">{note}</p>}
+
+      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+        {TABS.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium ${tab === t.id ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+            {t.label} <span className="opacity-70">{counts(t.id)}</span>
+          </button>
+        ))}
       </div>
 
-      {notice && <div className="rounded-xl border bg-white p-3 text-sm shadow-sm">{notice}</div>}
-
-      {loading ? (
-        <p className="text-slate-500">Loading…</p>
-      ) : (
-        <>
-          <section>
-            <h2 className="mb-2 font-semibold">Waiting for approval ({pending.length})</h2>
-            {pending.length === 0 ? (
-              <p className="rounded-xl border bg-white p-4 text-sm text-slate-500 shadow-sm">
-                No drafts yet. Go to the Jobs page and press “Create email draft” on a matched job.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {pending.map((d) => {
-                  const e = editing[d.id] ?? {};
-                  return (
-                    <article key={d.id} className="rounded-xl border bg-white p-4 shadow-sm">
-                      <p className="font-semibold">{d.jobTitle} — {d.company}</p>
-                      <div className="mt-3 space-y-2 text-sm">
-                        <label className="block">
-                          <span className="text-slate-500">To</span>
-                          <input
-                            value={e.to ?? d.to}
-                            onChange={(ev) => edit(d.id, { to: ev.target.value })}
-                            className="mt-0.5 w-full rounded border px-3 py-2 font-mono text-xs"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-slate-500">Subject</span>
-                          <input
-                            value={e.subject ?? d.subject}
-                            onChange={(ev) => edit(d.id, { subject: ev.target.value })}
-                            className="mt-0.5 w-full rounded border px-3 py-2"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-slate-500">Body</span>
-                          <textarea
-                            value={e.body ?? d.body}
-                            onChange={(ev) => edit(d.id, { body: ev.target.value })}
-                            rows={10}
-                            className="mt-0.5 w-full rounded border px-3 py-2"
-                          />
-                        </label>
-                      </div>
-                      <div className="mt-3 flex gap-2">
-                        <button
-                          onClick={() => save(d.id)}
-                          className="rounded border px-3 py-1.5 text-xs font-semibold"
-                        >
-                          Save edits
-                        </button>
-                        <button
-                          onClick={() => send(d.id)}
-                          disabled={sending === d.id}
-                          className="rounded bg-green-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                        >
-                          {sending === d.id ? "Sending…" : "✅ Approve & Send"}
-                        </button>
-                      </div>
-                    </article>
-                  );
-                })}
+      <ul className="space-y-3">
+        {list.map((d) => (
+          <li key={d.id} className="card p-5">
+            <button className="flex w-full items-start justify-between gap-3 text-left" onClick={() => setOpen(open === d.id ? null : d.id)}>
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{d.company}</p>
+                <p className="sub truncate">{d.jobTitle} · to {d.to}</p>
+              </div>
+              <span className="shrink-0 text-xs text-slate-400">{d.sentAt ? `sent ${ago(d.sentAt)}` : ago(d.createdAt)}</span>
+            </button>
+            {d.error && <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{d.error}</p>}
+            {open === d.id && (
+              <div className="mt-4 space-y-3">
+                {d.status === "sent" ? (
+                  <>
+                    <p className="text-sm font-medium">{d.subject}</p>
+                    <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 p-4 font-sans text-sm leading-relaxed">{d.body}</pre>
+                  </>
+                ) : (
+                  <>
+                    <div><label className="label">To</label><input className="input" value={val(d, "to")} onChange={(e) => set(d, "to", e.target.value)} /></div>
+                    <div><label className="label">Subject</label><input className="input" value={val(d, "subject")} onChange={(e) => set(d, "subject", e.target.value)} /></div>
+                    <div><label className="label">Message</label><textarea className="input min-h-[220px] font-sans leading-relaxed" value={val(d, "body")} onChange={(e) => set(d, "body", e.target.value)} /></div>
+                    <p className="sub">CV is attached automatically (see Settings).</p>
+                    <div className="flex flex-wrap gap-2">
+                      {d.status === "draft" && <button className="btn-primary" onClick={() => act(d, "queue")}>Approve and queue</button>}
+                      {d.status === "queued" && <button className="btn-ghost" onClick={() => act(d, "unqueue")}>Back to draft</button>}
+                      {d.status === "failed" && <button className="btn-primary" onClick={() => act(d, "retry")}>Retry</button>}
+                      {d.status !== "failed" && <button className="btn-ghost" onClick={() => act(d, "send")}>Send now</button>}
+                      <button className="btn-ghost" onClick={() => act(d, "regenerate")}>Rewrite</button>
+                      <button className="btn-danger" onClick={() => remove(d)}>Delete</button>
+                    </div>
+                  </>
+                )}
               </div>
             )}
-          </section>
-
-          <section>
-            <h2 className="mb-2 font-semibold">Sent ({sent.length})</h2>
-            {sent.length === 0 ? (
-              <p className="text-sm text-slate-500">Nothing sent yet.</p>
-            ) : (
-              <div className="space-y-2">
-                {sent.map((d) => (
-                  <div key={d.id} className="rounded-xl border bg-white p-3 text-sm shadow-sm">
-                    <p className="font-semibold">{d.jobTitle} — {d.company}</p>
-                    <p className="text-slate-500">
-                      To {d.to} · {d.sentAt ? new Date(d.sentAt).toLocaleString() : ""}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
-      )}
+          </li>
+        ))}
+        {list.length === 0 && <li className="card p-8 text-center sub">Nothing in {TABS.find((t) => t.id === tab)?.label.toLowerCase()}.</li>}
+      </ul>
     </div>
   );
 }

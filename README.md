@@ -195,3 +195,10 @@ Source lists and API patterns were checked against these open-source projects
 Next.js 14 (App Router) + TypeScript + Tailwind CSS. Server-side: `pdf-parse` /
 `pdfjs-dist` (CV text), `rss-parser` (feeds), `cheerio` (HTML scraping),
 `nodemailer` (Gmail SMTP).
+
+## Sign-in, SMTP and deployment
+
+- The first visit creates the owner account (set `SETUP_CODE` so only you can). Passwords are scrypt-hashed, the session is an HMAC-signed httpOnly cookie, and login attempts are throttled.
+- SMTP is set in **Settings** (Gmail, Outlook, Zoho, Brevo or custom). The password is encrypted at rest with a key derived from `AUTH_SECRET` and is never sent back to the browser.
+- Jobs are filtered (role, stack, region, age, usable contact address) and checked against everything already contacted before an email is drafted or sent. The queue sends one mail at a time with a delay, up to a daily cap, and re-checks the mail server's MX record first.
+- `npm run build` produces `.next/standalone`; copy `.next/static` next to it and run `node server.js` with `PORT`, `HOSTNAME` and `DATA_DIR` set. `deploy/install-when-up.sh` is the script used for a home server behind a Cloudflare tunnel.

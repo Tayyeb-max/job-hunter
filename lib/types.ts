@@ -1,5 +1,5 @@
-export type JobStatus = "found" | "draft" | "sent" | "replied" | "skipped";
-export type DraftStatus = "draft" | "sent";
+export type JobStatus = "found" | "draft" | "queued" | "sent" | "replied" | "skipped";
+export type DraftStatus = "draft" | "queued" | "sent" | "failed";
 
 export interface Profile {
   name: string;
@@ -44,6 +44,48 @@ export interface Draft {
   status: DraftStatus;
   createdAt: string;
   sentAt: string | null;
+  queuedAt?: string | null;
+  error?: string | null;
+  messageId?: string | null;
+}
+
+export interface SmtpSettings {
+  preset: "gmail" | "outlook" | "zoho" | "brevo" | "custom";
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  /** AES-256-GCM encrypted; never returned to the browser. */
+  passEnc: string;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+}
+
+export interface Settings {
+  smtp: SmtpSettings;
+  links: { portfolio: string; github: string; linkedin: string };
+  limits: { perDay: number; delaySec: number };
+  attachCv: boolean;
+  cvFilename: string;
+  phone: string;
+}
+
+/** Companies / addresses / domains already contacted (never email these twice). */
+export interface AppliedEntry {
+  company: string;
+  email: string;
+  domain: string;
+  note: string;
+  at: string;
+}
+
+export interface PortfolioInfo {
+  url: string;
+  title: string;
+  description: string;
+  projects: string[];
+  fetchedAt: string;
 }
 
 export interface Store {
@@ -52,4 +94,16 @@ export interface Store {
   drafts: Draft[];
   /** ISO timestamp of the last successful RSS refresh. */
   lastRefreshAt: string | null;
+  settings: Settings;
+  applied: AppliedEntry[];
+  portfolio: PortfolioInfo | null;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  passHash: string;
+  role: "admin" | "user";
+  createdAt: string;
 }

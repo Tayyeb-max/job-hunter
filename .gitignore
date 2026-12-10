@@ -26,4 +26,8 @@ yarn-error.log*
 
 # local data store + uploaded CVs (contain personal data)
 data/store.json
+data/applied-seed.json
+data/users.json
+data/.secret
 data/uploads/
+tsconfig.tsbuildinfo

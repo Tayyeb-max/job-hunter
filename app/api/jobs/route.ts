@@ -1,61 +1,86 @@
 import { NextResponse } from "next/server";
+import { guarded } from "@/lib/api";
 import { readStore, updateStore } from "@/lib/store";
 import { refreshJobs } from "@/lib/refresh";
-import { ensureScheduler } from "@/lib/scheduler";
+import { evaluateJob } from "@/lib/filters";
+import { appliedIndex } from "@/lib/applied";
+import type { Job } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Start the 30-minute in-app auto-refresh on first use.
-ensureScheduler();
-
 /**
- * GET /api/jobs — list stored matched jobs.
- * GET /api/jobs?refresh=1 — run a refresh pass first (all sources, deduped
- * by link), then return the list.
+ * GET /api/jobs?filter=ready|all|email|sent&q=&page=1&size=30
+ *   "ready" = passes every filter, has a usable contact email and was never contacted.
+ * GET /api/jobs?refresh=1 runs a refresh pass first.
+ * GET /api/jobs?id=<id> returns one job with its full description.
  */
-export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const refresh = searchParams.get("refresh") === "1";
+export const GET = guarded(async (req) => {
+  const u = new URL(req.url);
+  let refreshInfo: Record<string, unknown> | null = null;
+  if (u.searchParams.get("refresh") === "1") {
+    const r = await refreshJobs();
+    refreshInfo = { added: r.added, fetched: r.fetched, errors: r.errors, refreshedAt: r.refreshedAt };
+  }
+  const store = await readStore();
+  const idx = await appliedIndex(store);
 
-  if (refresh) {
-    const summary = await refreshJobs();
-    const store = await readStore();
-    return NextResponse.json({
-      jobs: store.jobs,
-      fetched: summary.fetched,
-      added: summary.added,
-      enriched: summary.enriched,
-      errors: summary.errors,
-      refreshedAt: summary.refreshedAt,
-      hasProfile: Boolean(store.profile),
-    });
+  const one = u.searchParams.get("id");
+  if (one) {
+    const job = store.jobs.find((j) => j.id === one);
+    if (!job) return NextResponse.json({ error: "Job not found." }, { status: 404 });
+    const v = evaluateJob(job);
+    return NextResponse.json({ job, verdict: v, duplicate: v.email ? idx.check(job, v.email) : null });
   }
 
-  const store = await readStore();
+  const filter = u.searchParams.get("filter") || "ready";
+  const q = (u.searchParams.get("q") || "").toLowerCase().trim();
+  const page = Math.max(1, Number(u.searchParams.get("page")) || 1);
+  const size = Math.min(100, Math.max(5, Number(u.searchParams.get("size")) || 30));
+
+  type Row = Omit<Job, "description"> & {
+    snippet: string;
+    verdict: ReturnType<typeof evaluateJob>;
+    duplicate: string | null;
+    hasDraft: boolean;
+  };
+  const draftJobs = new Set(store.drafts.filter((d) => d.status !== "failed").map((d) => d.jobId));
+  const rows: Row[] = [];
+  let ready = 0;
+  for (const j of store.jobs) {
+    const v = evaluateJob(j);
+    const dup = v.eligible && v.email ? idx.check(j, v.email) : null;
+    const isReady = v.eligible && !dup && j.status !== "sent" && j.status !== "skipped";
+    if (isReady) ready++;
+    if (filter === "ready" && !isReady) continue;
+    if (filter === "email" && !j.emails.length) continue;
+    if (filter === "sent" && j.status !== "sent") continue;
+    if (q && !`${j.title} ${j.company} ${j.matchedSkills.join(" ")}`.toLowerCase().includes(q)) continue;
+    const { description, ...rest } = j;
+    rows.push({ ...rest, snippet: description.slice(0, 220), verdict: v, duplicate: dup, hasDraft: draftJobs.has(j.id) });
+  }
+  rows.sort((a, b) => b.score - a.score || (b.pubDate || "").localeCompare(a.pubDate || ""));
   return NextResponse.json({
-    jobs: store.jobs,
+    total: rows.length,
+    ready,
+    page,
+    size,
+    jobs: rows.slice((page - 1) * size, page * size),
     hasProfile: Boolean(store.profile),
     lastRefreshAt: store.lastRefreshAt,
+    refresh: refreshInfo,
   });
-}
+});
 
-/** PATCH /api/jobs — update a job's status (found/draft/sent/replied/skipped). */
-export async function PATCH(req: Request) {
-  try {
-    const { id, status } = await req.json();
-    if (!id || !status) {
-      return NextResponse.json({ error: "id and status are required." }, { status: 400 });
-    }
-    const store = await updateStore((s) => {
-      const job = s.jobs.find((j) => j.id === id);
-      if (job) job.status = status;
-    });
-    return NextResponse.json({ job: store.jobs.find((j) => j.id === id) ?? null });
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update job." },
-      { status: 500 }
-    );
+/** PATCH /api/jobs { id, status } */
+export const PATCH = guarded(async (req) => {
+  const { id, status } = await req.json();
+  if (!id || !["found", "skipped", "replied"].includes(status)) {
+    return NextResponse.json({ error: "id and a valid status are required." }, { status: 400 });
   }
-}
+  await updateStore((s) => {
+    const j = s.jobs.find((x) => x.id === id);
+    if (j) j.status = status;
+  });
+  return NextResponse.json({ ok: true });
+});

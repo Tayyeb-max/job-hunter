@@ -1,38 +1,81 @@
 import { promises as fs } from "fs";
 import path from "path";
-import type { Store } from "./types";
+import { DATA_DIR } from "./secret";
+import type { Settings, Store } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
 const STORE_PATH = path.join(DATA_DIR, "store.json");
+export const CV_PATH = path.join(DATA_DIR, "uploads", "cv.pdf");
 
-const EMPTY_STORE: Store = { profile: null, jobs: [], drafts: [], lastRefreshAt: null };
+export function defaultSettings(): Settings {
+  return {
+    smtp: {
+      preset: "gmail",
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      user: "",
+      passEnc: "",
+      fromName: "",
+      fromEmail: "",
+      replyTo: "",
+    },
+    links: { portfolio: "https://tayyabaslam.dev", github: "https://github.com/Tayyeb-max", linkedin: "" },
+    limits: { perDay: 20, delaySec: 90 },
+    attachCv: true,
+    cvFilename: "Tayyeb-Aslam-CV.pdf",
+    phone: "",
+  };
+}
 
 export async function readStore(): Promise<Store> {
+  const base = defaultSettings();
   try {
-    const raw = await fs.readFile(STORE_PATH, "utf-8");
-    const parsed = JSON.parse(raw) as Store;
+    const p = JSON.parse(await fs.readFile(STORE_PATH, "utf-8")) as Partial<Store>;
+    const s: Partial<Settings> = p.settings ?? {};
     return {
-      profile: parsed.profile ?? null,
-      jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
-      drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
-      lastRefreshAt: parsed.lastRefreshAt ?? null,
+      profile: p.profile ?? null,
+      jobs: Array.isArray(p.jobs) ? p.jobs : [],
+      drafts: Array.isArray(p.drafts) ? p.drafts : [],
+      lastRefreshAt: p.lastRefreshAt ?? null,
+      settings: {
+        ...base,
+        ...s,
+        smtp: { ...base.smtp, ...(s.smtp ?? {}) },
+        links: { ...base.links, ...(s.links ?? {}) },
+        limits: { ...base.limits, ...(s.limits ?? {}) },
+      },
+      applied: Array.isArray(p.applied) ? p.applied : [],
+      portfolio: p.portfolio ?? null,
     };
   } catch {
-    return structuredClone(EMPTY_STORE);
+    return {
+      profile: null,
+      jobs: [],
+      drafts: [],
+      lastRefreshAt: null,
+      settings: base,
+      applied: [],
+      portfolio: null,
+    };
   }
 }
 
-export async function writeStore(store: Store): Promise<void> {
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  await fs.writeFile(STORE_PATH, JSON.stringify(store, null, 2), "utf-8");
-}
+// Serialise writes so two requests cannot overwrite each other.
+let chain: Promise<unknown> = Promise.resolve();
 
-/** Run a mutation against the store and persist it. */
-export async function updateStore(
-  fn: (store: Store) => void | Promise<void>
-): Promise<Store> {
-  const store = await readStore();
-  await fn(store);
-  await writeStore(store);
-  return store;
+/** Run a mutation against the store and persist it atomically. */
+export function updateStore(fn: (store: Store) => void | Promise<void>): Promise<Store> {
+  const run = chain
+    .catch(() => undefined)
+    .then(async () => {
+      const store = await readStore();
+      await fn(store);
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${STORE_PATH}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify(store), "utf-8");
+      await fs.rename(tmp, STORE_PATH);
+      return store;
+    });
+  chain = run;
+  return run;
 }

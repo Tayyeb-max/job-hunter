@@ -1,0 +1,61 @@
+import type { Job } from "./types";
+
+const DEV_TITLE =
+  /full[\s-]?stack|node|laravel|php|react|next\.?js|mern|typescript|javascript|web (dev|eng)|software (eng|dev)|back[\s-]?end|front[\s-]?end|\bdeveloper\b|\bengineer\b/i;
+
+const WRONG_TITLE =
+  /\b(ios|android|devops|sre|site reliability|data (scien|eng|anal)|machine learning|\bml\b|security|embedded|\.net|c#|java|golang|\bgo\b|rust|ruby|rails|python|django|flutter|salesforce|qa|sdet|test|designer|support|sales|marketing|recruit|wordpress|shopify|kotlin|swift|elixir|scala|c\+\+|unity|solidity|blockchain|web3|infrastructure|platform engineer|cloud|ai agent|llm|genai|devrel|customer|analyst|accountant|writer|manager|director|head of|vp\b|architect|staff|principal|intern)\b/i;
+
+const SENIOR = /\b(senior|sr\.?|lead)\b/i;
+const NON_WEB_ROLE = /\b(ai|ml|applied|forward[\s-]deployed|solutions?|services?|deployed|customer|success|implementation|consultant|operations|ops|sap|erp|crm|hardware|network)\b/i;
+const WEB_HINT = /full[\s-]?stack|web|node|react|next|laravel|php|javascript|typescript|front[\s-]?end|back[\s-]?end/i;
+
+const REGION_ONLY =
+  /(must (be|reside|live)[^.]{0,40}(u\.?s\.?|united states|uk|united kingdom|eu|europe|canada)|authori[sz]ed to work in the (u\.?s\.?|united states|uk|eu)|(us|u\.s\.|uk|eu|canada|europe)[\s-]*(only|based only|residents only)|no visa sponsorship|must be located in|work authorization (in|for) the)/i;
+
+const BAD_MAIL_LOCAL =
+  /^(security|privacy|legal|abuse|press|media|pr|dpo|compliance|billing|sales|marketing|noreply|no-reply|donotreply|support|help|accommodation|accommodations|reasonableaccommodations|candidate_accommodations|accessibility|partnerships|investors|ir|postmaster|webmaster)$/i;
+const BAD_MAIL_ANY = /accommodat|security|privacy|unsubscribe|abuse|tinyboards\.co/i;
+const GOOD_MAIL = /^(jobs|careers|career|hr|hiring|recruit|recruiting|recruitment|talent|apply|applications|join|team|resume|cv|work)$/i;
+
+export function pickEmail(job: Job): string | null {
+  const ok = job.emails.filter((e) => {
+    const [local] = e.toLowerCase().split("@");
+    return !BAD_MAIL_LOCAL.test(local) && !BAD_MAIL_ANY.test(e);
+  });
+  if (!ok.length) return null;
+  const named = ok.find((e) => !GOOD_MAIL.test(e.split("@")[0]) && /^[a-z]+(\.[a-z]+)?$/.test(e.split("@")[0]));
+  return named ?? ok.find((e) => GOOD_MAIL.test(e.split("@")[0])) ?? ok[0];
+}
+
+export interface Verdict {
+  eligible: boolean;
+  reasons: string[]; // hard blocks
+  warns: string[];
+  email: string | null;
+}
+
+export function evaluateJob(job: Job, now = Date.now()): Verdict {
+  const reasons: string[] = [];
+  const warns: string[] = [];
+  const email = pickEmail(job);
+
+  if (!DEV_TITLE.test(job.title)) reasons.push("not a developer role");
+  if (/\bis hiring\b|\bhiring:/i.test(job.title)) reasons.push("multi-role hiring post, not one role");
+  const wrong = job.title.match(WRONG_TITLE);
+  if (wrong) reasons.push(`outside my stack/level: ${wrong[0].toLowerCase()}`);
+  else if (NON_WEB_ROLE.test(job.title) && !WEB_HINT.test(job.title)) reasons.push("AI/solutions/services role, not web development");
+  if (SENIOR.test(job.title)) warns.push("senior title");
+  const text = `${job.title} ${job.description}`;
+  if (REGION_ONLY.test(text)) reasons.push("region restricted (US/UK/EU)");
+  if (job.pubDate) {
+    const t = Date.parse(job.pubDate);
+    if (!Number.isNaN(t) && now - t > 7 * 86400_000) reasons.push("older than 7 days");
+  }
+  if (!email) reasons.push(job.emails.length ? "only non-hiring emails (security/privacy/etc.)" : "no contact email");
+  if (/\baws\b/i.test(text) && /(required|must|experience (with|in))[^.]{0,60}\baws\b|\baws\b[^.]{0,40}(required|must)/i.test(text)) {
+    warns.push("asks for AWS");
+  }
+  if (/\b(5|6|7|8|10)\+?\s*years/i.test(text)) warns.push("asks 5+ years");
+  return { eligible: reasons.length === 0, reasons, warns, email };
+}
