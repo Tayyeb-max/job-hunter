@@ -1,0 +1,44 @@
+name: deploy
+
+# Every push to main builds the app and publishes it as the "live" release.
+# The home server polls that release every minute and swaps itself over (deploy/autodeploy.sh).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Package standalone build
+        run: |
+          mkdir -p pkg/app
+          cp -r .next/standalone/. pkg/app/
+          mkdir -p pkg/app/.next && cp -r .next/static pkg/app/.next/static
+          [ -d public ] && cp -r public pkg/app/public || true
+          rm -rf pkg/app/data
+          echo "${GITHUB_SHA}" > pkg/app/VERSION
+          tar czf jh-app.tgz -C pkg app
+          echo -n "${GITHUB_SHA}" > VERSION
+      - name: Publish release "live"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete live --cleanup-tag --yes || true
+          gh release create live jh-app.tgz VERSION --target "${GITHUB_SHA}" --title "live ${GITHUB_SHA::7}" --notes "Automated build of ${GITHUB_SHA}"
