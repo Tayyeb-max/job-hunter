@@ -33,6 +33,8 @@ export interface Verdict {
   reasons: string[]; // hard blocks
   warns: string[];
   email: string | null;
+  /** "email" = a usable hiring address exists; "form" = apply through the posting link. */
+  channel: "email" | "form";
 }
 
 export function evaluateJob(job: Job, now = Date.now()): Verdict {
@@ -52,10 +54,9 @@ export function evaluateJob(job: Job, now = Date.now()): Verdict {
     const t = Date.parse(job.pubDate);
     if (!Number.isNaN(t) && now - t > 7 * 86400_000) reasons.push("older than 7 days");
   }
-  if (!email) reasons.push(job.emails.length ? "only non-hiring emails (security/privacy/etc.)" : "no contact email");
   if (/\baws\b/i.test(text) && /(required|must|experience (with|in))[^.]{0,60}\baws\b|\baws\b[^.]{0,40}(required|must)/i.test(text)) {
     warns.push("asks for AWS");
   }
   if (/\b(5|6|7|8|10)\+?\s*years/i.test(text)) warns.push("asks 5+ years");
-  return { eligible: reasons.length === 0, reasons, warns, email };
+  return { eligible: reasons.length === 0, reasons, warns, email, channel: email ? "email" : "form" };
 }

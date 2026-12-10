@@ -1,3 +1,4 @@
+import { buildCv, pickFocus, DEFAULT_CONTACT } from "./cvgen";
 import { promises as dns } from "dns";
 import { readStore, updateStore } from "./store";
 import { appliedIndex } from "./applied";
@@ -14,11 +15,27 @@ const sameDay = (iso: string | null) => {
 export async function hasMx(email: string): Promise<boolean> {
   const dom = email.split("@")[1];
   if (!dom) return false;
+  // 1) system resolver, 2) DNS over HTTPS (works where c-ares/UDP DNS is blocked or broken)
   try {
-    const mx = await dns.resolveMx(dom);
+    const mx = await Promise.race([
+      dns.resolveMx(dom),
+      new Promise<never>((_, rej) => setTimeout(() => rej(Object.assign(new Error("timeout"), { code: "ETIMEOUT" })), 4000)),
+    ]);
     if (mx.length) return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOTFOUND") return false;
+  }
+  try {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(dom)}&type=MX`, {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    const j = (await r.json()) as { Status?: number; Answer?: { type: number }[] };
+    if (j.Answer?.some((a) => a.type === 15)) return true;
+    if (j.Status === 3) return false;
   } catch {
-    /* fall through to A record */
+    /* fall through */
   }
   try {
     return (await dns.resolve4(dom)).length > 0;
@@ -65,8 +82,17 @@ export async function processQueue(): Promise<string> {
     if (dup) return fail(`skipped, ${dup}`);
     if (!(await hasMx(draft.to))) return fail("domain has no mail server");
 
+    let cvBuffer: Uint8Array | undefined;
+    if (s.attachCv && job) {
+      try {
+        cvBuffer = await buildCv({ contact: { ...DEFAULT_CONTACT, ...(store.profile?.email ? { email: store.profile.email } : {}) }, focus: pickFocus(job) });
+      } catch {
+        cvBuffer = undefined; // fall back to the uploaded CV
+      }
+    }
     try {
       const { messageId } = await sendEmail(s.smtp, {
+        cvBuffer,
         to: draft.to,
         subject: draft.subject,
         body: draft.body,

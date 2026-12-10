@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { promises as dns } from "dns";
 import { promises as fs } from "fs";
 import { decryptSecret } from "./secret";
 import { CV_PATH } from "./store";
@@ -19,11 +20,22 @@ export function smtpReady(s: SmtpSettings): boolean {
 async function transport(s: SmtpSettings) {
   const pass = await decryptSecret(s.passEnc);
   if (!s.host || !s.user || !pass) throw new Error("SMTP is not set up. Open Settings and add your SMTP details.");
+  // Nodemailer resolves names with c-ares (dns.resolve4), which times out on some
+  // networks (VPN, home DNS) even though the OS resolver works. Resolve with the
+  // OS resolver ourselves and connect by IP, keeping the hostname for TLS.
+  let host = s.host;
+  try {
+    host = (await dns.lookup(s.host, { family: 4 })).address;
+  } catch {
+    /* fall back to the name */
+  }
   return nodemailer.createTransport({
-    host: s.host,
+    host,
     port: s.port,
     secure: s.secure,
     requireTLS: !s.secure,
+    name: "localhost",
+    tls: { servername: s.host },
     auth: { user: s.user, pass },
     connectionTimeout: 15000,
     greetingTimeout: 15000,
@@ -41,12 +53,14 @@ export async function verifySmtp(s: SmtpSettings): Promise<void> {
 
 export async function sendEmail(
   s: SmtpSettings,
-  opts: { to: string; subject: string; body: string; attachCv: boolean; cvFilename: string }
+  opts: { to: string; subject: string; body: string; attachCv: boolean; cvFilename: string; cvBuffer?: Uint8Array }
 ): Promise<{ messageId: string }> {
   const t = await transport(s);
   const fromEmail = s.fromEmail || s.user;
   let attachments: { filename: string; content: Buffer }[] = [];
-  if (opts.attachCv) {
+  if (opts.attachCv && opts.cvBuffer) {
+    attachments = [{ filename: opts.cvFilename || "CV.pdf", content: Buffer.from(opts.cvBuffer) }];
+  } else if (opts.attachCv) {
     try {
       attachments = [{ filename: opts.cvFilename || "CV.pdf", content: await fs.readFile(CV_PATH) }];
     } catch {

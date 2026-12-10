@@ -5,6 +5,7 @@ import { fetchRemoteOk, fetchArbeitnow, fetchRemotive, fetchJobicyApi, fetchHima
 import { scrapeJobicyHtml, extractEmailsFromHtml } from "./html";
 import { discoverFromSitemap } from "./sitemap";
 import { allowedByRobots } from "./robots";
+import { fetchAtsBoards } from "./ats";
 
 export interface FeedSource {
   name: string;
@@ -47,9 +48,7 @@ export const FEED_SOURCES: FeedSource[] = [
   { name: "Himalayas (API)", url: "https://himalayas.app/jobs/api?limit=100", kind: "json", minIntervalMs: HOUR, meta: { api: "himalayas" } },
   { name: "Remote First Jobs (API)", url: "https://remotefirstjobs.com/api/search-jobs?category=software_development", kind: "json", minIntervalMs: 30 * 60 * 1000, meta: { api: "remotefirstjobs" } },
   // --- ATS public board APIs (per-company, no key) ---
-  { name: "Greenhouse — GitLab", url: "https://boards-api.greenhouse.io/v1/boards/gitlab/jobs", kind: "ats", minIntervalMs: HOUR, meta: { ats: "greenhouse", board: "gitlab", label: "GitLab" } },
-  { name: "Greenhouse — Stripe", url: "https://boards-api.greenhouse.io/v1/boards/stripe/jobs", kind: "ats", minIntervalMs: HOUR, meta: { ats: "greenhouse", board: "stripe", label: "Stripe" } },
-  { name: "Greenhouse — Carrot Fertility", url: "https://boards-api.greenhouse.io/v1/boards/carrotfertility/jobs", kind: "ats", minIntervalMs: HOUR, meta: { ats: "greenhouse", board: "carrotfertility", label: "Carrot Fertility" } },
+  { name: "Company boards (Greenhouse, Lever, Ashby)", url: "https://boards-api.greenhouse.io", kind: "ats", minIntervalMs: 6 * HOUR, meta: { ats: "boards" } },
   // --- GitHub + Hacker News (public APIs) ---
   { name: "GitHub — velrino/jobs (worldwide)", url: "https://api.github.com/repos/velrino/jobs/issues", kind: "github", minIntervalMs: 30 * 60 * 1000 },
   { name: "Hacker News — Who is hiring? (Dec 2026)", url: "https://hn.algolia.com/api/v1/search", kind: "hn", minIntervalMs: 6 * HOUR },
@@ -327,6 +326,7 @@ async function fetchSource(source: FeedSource, cvSkills: string[]): Promise<Job[
       }
     }
     case "ats": {
+      if (source.meta?.ats === "boards") return fetchAtsBoards(cvSkills, source.name);
       if (source.meta?.ats === "greenhouse") {
         return fetchGreenhouseBoard(source.meta.board ?? "", source.meta.label ?? "", cvSkills, source.name);
       }

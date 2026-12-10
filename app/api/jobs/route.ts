@@ -4,6 +4,8 @@ import { readStore, updateStore } from "@/lib/store";
 import { refreshJobs } from "@/lib/refresh";
 import { evaluateJob } from "@/lib/filters";
 import { appliedIndex } from "@/lib/applied";
+import { buildDraft } from "@/lib/draft";
+import { pickFocus } from "@/lib/cvgen";
 import type { Job } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -30,7 +32,9 @@ export const GET = guarded(async (req) => {
     const job = store.jobs.find((j) => j.id === one);
     if (!job) return NextResponse.json({ error: "Job not found." }, { status: 404 });
     const v = evaluateJob(job);
-    return NextResponse.json({ job, verdict: v, duplicate: v.email ? idx.check(job, v.email) : null });
+    const to = v.email ?? "";
+    const note = buildDraft({ profile: store.profile, settings: store.settings, job, to });
+    return NextResponse.json({ job, verdict: v, duplicate: v.email ? idx.check(job, v.email) : null, note, focus: pickFocus(job) });
   }
 
   const filter = u.searchParams.get("filter") || "ready";
@@ -47,12 +51,18 @@ export const GET = guarded(async (req) => {
   const draftJobs = new Set(store.drafts.filter((d) => d.status !== "failed").map((d) => d.jobId));
   const rows: Row[] = [];
   let ready = 0;
+  let forms = 0;
+  const seenCo = new Set<string>();
   for (const j of store.jobs) {
     const v = evaluateJob(j);
-    const dup = v.eligible && v.email ? idx.check(j, v.email) : null;
-    const isReady = v.eligible && !dup && j.status !== "sent" && j.status !== "skipped";
+    const open = j.status !== "sent" && j.status !== "skipped";
+    const dup = v.eligible && v.email ? idx.check(j, v.email) : v.eligible ? idx.check(j, "") : null;
+    const isReady = v.eligible && !!v.email && !dup && open;
+    const isForm = v.eligible && !v.email && !dup && open;
     if (isReady) ready++;
+    if (isForm) forms++;
     if (filter === "ready" && !isReady) continue;
+    if (filter === "form" && !isForm) continue;
     if (filter === "email" && !j.emails.length) continue;
     if (filter === "sent" && j.status !== "sent") continue;
     if (q && !`${j.title} ${j.company} ${j.matchedSkills.join(" ")}`.toLowerCase().includes(q)) continue;
@@ -63,6 +73,7 @@ export const GET = guarded(async (req) => {
   return NextResponse.json({
     total: rows.length,
     ready,
+    forms,
     page,
     size,
     jobs: rows.slice((page - 1) * size, page * size),

@@ -7,12 +7,13 @@ interface Row {
   id: string; title: string; company: string; link: string; pubDate: string; source: string;
   snippet: string; location: string; remote: boolean; salary: string; score: number; matchedSkills: string[];
   status: string; emails: string[]; duplicate: string | null; hasDraft: boolean;
-  verdict: { eligible: boolean; reasons: string[]; warns: string[]; email: string | null };
+  verdict: { eligible: boolean; reasons: string[]; warns: string[]; email: string | null; channel?: "email" | "form" };
 }
-interface Resp { total: number; ready: number; jobs: Row[]; page: number; size: number; lastRefreshAt: string | null; hasProfile: boolean }
+interface Resp { total: number; ready: number; forms?: number; jobs: Row[]; page: number; size: number; lastRefreshAt: string | null; hasProfile: boolean }
 
 const TABS = [
   { id: "ready", label: "Ready" },
+  { id: "form", label: "Apply on site" },
   { id: "email", label: "Has email" },
   { id: "all", label: "All" },
   { id: "sent", label: "Sent" },
@@ -65,7 +66,7 @@ export default function Jobs() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="h1">Jobs</h1>
-          <p className="sub">{data ? `${data.ready} ready to apply · updated ${ago(data.lastRefreshAt)}` : " "}</p>
+          <p className="sub">{data ? `${data.ready} to email · ${data.forms ?? 0} to apply on site · updated ${ago(data.lastRefreshAt)}` : " "}</p>
         </div>
         <button className="btn-ghost" onClick={refresh}>Refresh now</button>
       </div>
@@ -111,7 +112,8 @@ export default function Jobs() {
                   <button className="btn-primary !py-1.5" disabled={!j.verdict.email || j.hasDraft} onClick={() => draft(j)}>
                     {j.hasDraft ? "Draft exists" : "Write email"}
                   </button>
-                  <a href={j.link} target="_blank" rel="noreferrer" className="btn-ghost !py-1.5">Open posting</a>
+                  <a href={j.link} target="_blank" rel="noreferrer" className={j.verdict.email ? "btn-ghost !py-1.5" : "btn-primary !py-1.5"}>{j.verdict.email ? "Open posting" : "Apply on site"}</a>
+                  <a href={`/api/cv/tailor?jobId=${encodeURIComponent(j.id)}`} target="_blank" rel="noreferrer" className="btn-ghost !py-1.5">Tailored CV</a>
                   <button className="btn-ghost !py-1.5" onClick={() => skip(j)}>Skip</button>
                 </div>
               )}
