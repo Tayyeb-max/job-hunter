@@ -3,7 +3,8 @@ import { guarded } from "@/lib/api";
 import { readStore, updateStore } from "@/lib/store";
 import { buildDraft } from "@/lib/draft";
 import { evaluateJob } from "@/lib/filters";
-import { appliedIndex, coreName } from "@/lib/applied";
+import { appliedIndex } from "@/lib/applied";
+import { draftReadyJobs, newDraftId } from "@/lib/autopilot";
 import { processQueue } from "@/lib/sender";
 import type { Draft } from "@/lib/types";
 
@@ -19,8 +20,6 @@ export const GET = guarded(async (req) => {
   return NextResponse.json({ drafts, settings: { perDay: s.settings.limits.perDay, delaySec: s.settings.limits.delaySec } });
 });
 
-let seq = 0;
-const newId = () => `d-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
 /**
  * POST /api/drafts
@@ -41,49 +40,12 @@ export const POST = guarded(async (req) => {
 
   if (b.action === "bulk") {
     const limit = Math.min(200, Math.max(1, Number(b.limit) || 20));
-    const created: Draft[] = [];
-    const skipped: string[] = [];
-    const batchDomains = new Set<string>();
-    const batchCompanies = new Set<string>();
-    const haveDraft = new Set(store.drafts.filter((d) => d.status !== "failed").map((d) => d.jobId));
-    const ranked = [...store.jobs].sort((a, c) => c.score - a.score);
-    for (const job of ranked) {
-      if (created.length >= limit) break;
-      if (haveDraft.has(job.id) || job.status === "sent" || job.status === "skipped") continue;
-      const v = evaluateJob(job);
-      if (!v.eligible || !v.email) continue;
-      const dup = idx.check(job, v.email);
-      if (dup) {
-        skipped.push(`${job.company}: ${dup}`);
-        continue;
-      }
-      // One mail per company per batch.
-      const dom = v.email.split("@")[1];
-      const core = coreName(job.company);
-      if (batchDomains.has(dom) || (core.length >= 4 && batchCompanies.has(core))) continue;
-      batchDomains.add(dom);
-      batchCompanies.add(core);
-      const { subject, body } = buildDraft({ profile: store.profile, settings: store.settings, job, to: v.email });
-      const now = new Date().toISOString();
-      created.push({
-        id: newId(), jobId: job.id, jobTitle: job.title, company: job.company, to: v.email,
-        subject, body, status: b.queue ? "queued" : "draft", createdAt: now, sentAt: null,
-        queuedAt: b.queue ? now : null,
-      });
-    }
-    await updateStore((s) => {
-      s.drafts.push(...created);
-      for (const d of created) {
-        const j = s.jobs.find((x) => x.id === d.jobId);
-        if (j) j.status = d.status === "queued" ? "queued" : "draft";
-      }
-    });
-    return NextResponse.json({ created: created.length, skipped: skipped.slice(0, 20) });
+    return NextResponse.json(await draftReadyJobs({ limit, queue: !!b.queue, maxAgeDays: Number(b.age ?? 7) }));
   }
 
   const job = store.jobs.find((j) => j.id === b.jobId);
   if (!job) return NextResponse.json({ error: "Job not found." }, { status: 404 });
-  const v = evaluateJob(job);
+  const v = evaluateJob(job, 0);
   const to = String(b.to || v.email || "").trim();
   if (!to) return NextResponse.json({ error: "No usable contact email for this job. Add one manually." }, { status: 400 });
   const dup = idx.check(job, to);
@@ -93,7 +55,7 @@ export const POST = guarded(async (req) => {
 
   const { subject, body } = buildDraft({ profile: store.profile, settings: store.settings, job, to });
   const draft: Draft = {
-    id: newId(), jobId: job.id, jobTitle: job.title, company: job.company, to,
+    id: newDraftId(), jobId: job.id, jobTitle: job.title, company: job.company, to,
     subject, body, status: "draft", createdAt: new Date().toISOString(), sentAt: null, queuedAt: null,
   };
   await updateStore((s) => {

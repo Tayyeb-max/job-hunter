@@ -51,6 +51,8 @@ export const PUT = guarded(async (req) => {
       cur.limits.delaySec = Math.min(3600, Math.max(20, Number(b.limits.delaySec) || cur.limits.delaySec));
     }
     if (typeof b.attachCv === "boolean") cur.attachCv = b.attachCv;
+    if (typeof b.autoApply === "boolean") cur.autoApply = b.autoApply;
+    if (b.autoMaxAgeDays !== undefined) cur.autoMaxAgeDays = [1, 3, 7].includes(Number(b.autoMaxAgeDays)) ? Number(b.autoMaxAgeDays) : 3;
     if (typeof b.cvFilename === "string" && b.cvFilename.trim()) cur.cvFilename = b.cvFilename.trim();
     if (typeof b.phone === "string") cur.phone = b.phone.trim();
   });

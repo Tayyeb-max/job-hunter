@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ago, api } from "@/lib/client";
 
 interface Row {
@@ -19,20 +19,31 @@ const TABS = [
   { id: "sent", label: "Sent" },
 ];
 
+const AGES = [
+  { id: 1, label: "24 hours" },
+  { id: 7, label: "Week" },
+  { id: 30, label: "Month" },
+  { id: 0, label: "Any time" },
+];
+
 export default function Jobs() {
   const [filter, setFilter] = useState("ready");
   const [q, setQ] = useState("");
+  const [age, setAge] = useState(7);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [note, setNote] = useState("");
 
+  const reqId = useRef(0);
   const load = useCallback(async () => {
     setLoading(true);
+    const mine = ++reqId.current;
     try {
-      setData(await api<Resp>(`/api/jobs?filter=${filter}&q=${encodeURIComponent(q)}&page=${page}&size=25`));
-    } finally { setLoading(false); }
-  }, [filter, q, page]);
+      const r = await api<Resp>(`/api/jobs?filter=${filter}&age=${age}&q=${encodeURIComponent(q)}&page=${page}&size=25`);
+      if (mine === reqId.current) { setData(r); setNote(""); } // ignore answers to older clicks
+    } finally { if (mine === reqId.current) setLoading(false); }
+  }, [filter, age, q, page]);
 
   useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q]);
 
@@ -78,6 +89,14 @@ export default function Jobs() {
             <button key={t.id} onClick={() => { setFilter(t.id); setPage(1); }}
               className={`rounded-md px-3 py-1.5 text-sm font-medium ${filter === t.id ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
               {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1" title="Posted within">
+          {AGES.map((a) => (
+            <button key={a.id} onClick={() => { setAge(a.id); setPage(1); }}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${age === a.id ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+              {a.label}
             </button>
           ))}
         </div>

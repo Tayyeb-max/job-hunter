@@ -39,7 +39,7 @@ async function greenhouse(slug: string): Promise<Raw[]> {
   const j = (await getJson(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs?content=true`)) as { jobs?: Record<string, any>[] };
   return (j.jobs ?? []).map((x) => ({
     company: slug, title: x.title, location: x.location?.name ?? "", url: x.absolute_url,
-    posted: x.updated_at ?? "", desc: strip(x.content ?? "").slice(0, 3500),
+    posted: x.first_published ?? x.updated_at ?? "", desc: strip(x.content ?? "").slice(0, 3500),
   }));
 }
 async function lever(slug: string): Promise<Raw[]> {

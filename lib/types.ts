@@ -69,6 +69,10 @@ export interface Settings {
   attachCv: boolean;
   cvFilename: string;
   phone: string;
+  /** Queue new ready-to-email jobs automatically after every refresh. */
+  autoApply: boolean;
+  /** Auto-apply only to jobs posted within this many days. */
+  autoMaxAgeDays: number;
 }
 
 /** Companies / addresses / domains already contacted (never email these twice). */

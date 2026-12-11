@@ -6,6 +6,11 @@ const DEV_TITLE =
 const WRONG_TITLE =
   /\b(ios|android|devops|sre|site reliability|data (scien|eng|anal)|machine learning|\bml\b|security|embedded|\.net|c#|java|golang|\bgo\b|rust|ruby|rails|python|django|flutter|salesforce|qa|sdet|test|designer|support|sales|marketing|recruit|wordpress|shopify|kotlin|swift|elixir|scala|c\+\+|unity|solidity|blockchain|web3|infrastructure|platform engineer|cloud|ai agent|llm|genai|devrel|customer|analyst|accountant|writer|manager|director|head of|vp\b|architect|staff|principal|intern)\b/i;
 
+// Titles that are clearly not software web roles even though they say "engineer".
+const OTHER_ENGINEERING = /\b(nuclear|commissioning|mechanical|electrical|civil|chemical|hardware|manufacturing|process|field|structural|it systems|systems administrator|power (automate|platform|bi)|dynamics 365|servicenow|mainframe|cobol|sharepoint|network)\b/i;
+// Country-restricted titles like "Software Developer II — Colombia" (Pakistan is fine).
+const COUNTRY_IN_TITLE = /\b(colombia|brazil|mexico|argentina|chile|peru|latam|india|philippines|poland|romania|ukraine|portugal|spain|germany|france|canada|usa|united states|uk|united kingdom|ireland|netherlands|australia|japan|singapore|south africa|nigeria|kenya|egypt|turkey)\b/i;
+
 const SENIOR = /\b(senior|sr\.?|lead)\b/i;
 const NON_WEB_ROLE = /\b(ai|ml|applied|forward[\s-]deployed|solutions?|services?|deployed|customer|success|implementation|consultant|operations|ops|sap|erp|crm|hardware|network)\b/i;
 const WEB_HINT = /full[\s-]?stack|web|node|react|next|laravel|php|javascript|typescript|front[\s-]?end|back[\s-]?end/i;
@@ -15,7 +20,7 @@ const REGION_ONLY =
 
 const BAD_MAIL_LOCAL =
   /^(security|privacy|legal|abuse|press|media|pr|dpo|compliance|billing|sales|marketing|noreply|no-reply|donotreply|support|help|accommodation|accommodations|reasonableaccommodations|candidate_accommodations|accessibility|partnerships|investors|ir|postmaster|webmaster)$/i;
-const BAD_MAIL_ANY = /accommodat|security|privacy|unsubscribe|abuse|tinyboards\.co/i;
+const BAD_MAIL_ANY = /accommodat|security|privacy|unsubscribe|abuse|tinyboards\.co|^u00[0-9a-f]{2}|^(example|email|name|you|yourname|your\.name|firstname|first\.last|john|jane|test|user)@|@(domain|example|email|company|yourcompany|test)\.(com|org|net|io)$|\.(png|jpg|jpeg|gif|svg|webp)$/i;
 const GOOD_MAIL = /^(jobs|careers|career|hr|hiring|recruit|recruiting|recruitment|talent|apply|applications|join|team|resume|cv|work)$/i;
 
 export function pickEmail(job: Job): string | null {
@@ -37,7 +42,7 @@ export interface Verdict {
   channel: "email" | "form";
 }
 
-export function evaluateJob(job: Job, now = Date.now()): Verdict {
+export function evaluateJob(job: Job, maxAgeDays = 7, now = Date.now()): Verdict {
   const reasons: string[] = [];
   const warns: string[] = [];
   const email = pickEmail(job);
@@ -47,12 +52,16 @@ export function evaluateJob(job: Job, now = Date.now()): Verdict {
   const wrong = job.title.match(WRONG_TITLE);
   if (wrong) reasons.push(`outside my stack/level: ${wrong[0].toLowerCase()}`);
   else if (NON_WEB_ROLE.test(job.title) && !WEB_HINT.test(job.title)) reasons.push("AI/solutions/services role, not web development");
+  if (OTHER_ENGINEERING.test(job.title)) reasons.push("not a software web role");
+  if (COUNTRY_IN_TITLE.test(job.title) && !/pakistan|worldwide|anywhere|global/i.test(job.title)) reasons.push("role tied to another country");
   if (SENIOR.test(job.title)) warns.push("senior title");
   const text = `${job.title} ${job.description}`;
   if (REGION_ONLY.test(text)) reasons.push("region restricted (US/UK/EU)");
   if (job.pubDate) {
     const t = Date.parse(job.pubDate);
-    if (!Number.isNaN(t) && now - t > 7 * 86400_000) reasons.push("older than 7 days");
+    if (maxAgeDays > 0 && !Number.isNaN(t) && now - t > maxAgeDays * 86400_000) {
+      reasons.push(maxAgeDays === 1 ? "older than 24 hours" : `older than ${maxAgeDays} days`);
+    }
   }
   if (/\baws\b/i.test(text) && /(required|must|experience (with|in))[^.]{0,60}\baws\b|\baws\b[^.]{0,40}(required|must)/i.test(text)) {
     warns.push("asks for AWS");

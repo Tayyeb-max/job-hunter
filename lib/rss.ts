@@ -1,11 +1,12 @@
 import Parser from "rss-parser";
 import type { Job } from "./types";
 import { extractEmails, extractLocation, extractSalary, matchScore } from "./extract";
-import { fetchRemoteOk, fetchArbeitnow, fetchRemotive, fetchJobicyApi, fetchHimalayasApi, fetchRemoteFirstJobs, fetchGreenhouseBoard } from "./apis";
+import { fetchRemoteOk, fetchArbeitnow, fetchRemotive, fetchJobicyApi, fetchHimalayasApi, fetchRemoteFirstJobs, fetchGreenhouseBoard, fetchWorkingNomads, fetchLinkedInGuest } from "./apis";
 import { scrapeJobicyHtml, extractEmailsFromHtml } from "./html";
 import { discoverFromSitemap } from "./sitemap";
 import { allowedByRobots } from "./robots";
 import { fetchAtsBoards } from "./ats";
+import { evaluateJob } from "./filters";
 
 export interface FeedSource {
   name: string;
@@ -48,6 +49,8 @@ export const FEED_SOURCES: FeedSource[] = [
   { name: "Himalayas (API)", url: "https://himalayas.app/jobs/api?limit=100", kind: "json", minIntervalMs: HOUR, meta: { api: "himalayas" } },
   { name: "Remote First Jobs (API)", url: "https://remotefirstjobs.com/api/search-jobs?category=software_development", kind: "json", minIntervalMs: 30 * 60 * 1000, meta: { api: "remotefirstjobs" } },
   // --- ATS public board APIs (per-company, no key) ---
+  { name: "Working Nomads (API)", url: "https://www.workingnomads.com/api/exposed_jobs/", kind: "json", minIntervalMs: HOUR, meta: { api: "workingnomads" } },
+  { name: "LinkedIn (public search: Pakistan + worldwide remote)", url: "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobSearchResults/search", kind: "json", minIntervalMs: 6 * HOUR, meta: { api: "linkedin" } },
   { name: "Company boards (Greenhouse, Lever, Ashby)", url: "https://boards-api.greenhouse.io", kind: "ats", minIntervalMs: 6 * HOUR, meta: { ats: "boards" } },
   // --- GitHub + Hacker News (public APIs) ---
   { name: "GitHub — velrino/jobs (worldwide)", url: "https://api.github.com/repos/velrino/jobs/issues", kind: "github", minIntervalMs: 30 * 60 * 1000 },
@@ -232,7 +235,7 @@ async function fetchGithubJobs(source: FeedSource, cvSkills: string[]): Promise<
       buildJob(
         {
           title: issue.title,
-          company: issue.user?.login ?? "via velrino/jobs",
+          company: (issue.title.match(/^\s*\[([^\]]{2,60})\]/)?.[1] ?? issue.user?.login ?? "via velrino/jobs").trim(),
           link: linkMatch ? linkMatch[0] : issue.html_url,
           pubDate: issue.created_at,
           source: source.name,
@@ -322,6 +325,8 @@ async function fetchSource(source: FeedSource, cvSkills: string[]): Promise<Job[
         case "jobicy": return fetchJobicyApi(cvSkills, source.name);
         case "himalayas": return fetchHimalayasApi(cvSkills, source.name);
         case "remotefirstjobs": return fetchRemoteFirstJobs(cvSkills, source.name);
+        case "workingnomads": return fetchWorkingNomads(cvSkills, source.name);
+        case "linkedin": return fetchLinkedInGuest(cvSkills, source.name);
         default: return [];
       }
     }
@@ -392,8 +397,12 @@ export async function fetchJobsFromFeeds(cvSkills: string[]): Promise<FetchResul
  * are skipped. Only runs for decent matches to keep refreshes fast.
  */
 export async function enrichEmailsFromApplyPages(jobs: Job[]): Promise<void> {
-  const targets = jobs.filter((j) => j.emails.length === 0 && j.score >= 20).slice(0, 30);
-  const CONCURRENCY = 5;
+  // Every job that passes the filters (30-day window) and has no email yet, newest first.
+  const targets = jobs
+    .filter((j) => j.emails.length === 0 && evaluateJob(j, 30).eligible)
+    .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0))
+    .slice(0, 250);
+  const CONCURRENCY = 10;
   let index = 0;
 
   async function worker() {

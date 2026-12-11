@@ -38,6 +38,8 @@ export const GET = guarded(async (req) => {
   }
 
   const filter = u.searchParams.get("filter") || "ready";
+  const ageParam = Number(u.searchParams.get("age") ?? 7);
+  const age = [0, 1, 3, 7, 14, 30].includes(ageParam) ? ageParam : 7;
   const q = (u.searchParams.get("q") || "").toLowerCase().trim();
   const page = Math.max(1, Number(u.searchParams.get("page")) || 1);
   const size = Math.min(100, Math.max(5, Number(u.searchParams.get("size")) || 30));
@@ -54,7 +56,7 @@ export const GET = guarded(async (req) => {
   let forms = 0;
   const seenCo = new Set<string>();
   for (const j of store.jobs) {
-    const v = evaluateJob(j);
+    const v = evaluateJob(j, age);
     const open = j.status !== "sent" && j.status !== "skipped";
     const dup = v.eligible && v.email ? idx.check(j, v.email) : v.eligible ? idx.check(j, "") : null;
     const isReady = v.eligible && !!v.email && !dup && open;
@@ -74,6 +76,7 @@ export const GET = guarded(async (req) => {
     total: rows.length,
     ready,
     forms,
+    age,
     page,
     size,
     jobs: rows.slice((page - 1) * size, page * size),

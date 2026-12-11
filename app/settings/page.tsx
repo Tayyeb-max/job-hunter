@@ -8,6 +8,7 @@ interface S {
   links: { portfolio: string; github: string; linkedin: string };
   limits: { perDay: number; delaySec: number };
   attachCv: boolean; cvFilename: string; phone: string; ready: boolean;
+  autoApply: boolean; autoMaxAgeDays: number;
   presets: Record<string, { host: string; port: number; secure: boolean; hint: string }>;
 }
 
@@ -39,7 +40,7 @@ export default function Settings() {
     try {
       const r = await api<{ settings: S }>("/api/settings", {
         method: "PUT",
-        json: { smtp: { ...s!.smtp, password }, links: s!.links, limits: s!.limits, attachCv: s!.attachCv, cvFilename: s!.cvFilename, phone: s!.phone },
+        json: { smtp: { ...s!.smtp, password }, links: s!.links, limits: s!.limits, attachCv: s!.attachCv, cvFilename: s!.cvFilename, phone: s!.phone, autoApply: s!.autoApply, autoMaxAgeDays: s!.autoMaxAgeDays },
       });
       setS(r.settings); setPassword("");
       setMsg({ ok: true, text: "Saved." });
@@ -114,6 +115,27 @@ export default function Settings() {
             <button className="btn-ghost" onClick={() => test(true)} disabled={!!busy || !testTo}>Send test</button>
           </div>
         </div>
+      </section>
+
+      <section className="card space-y-4 p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">Auto-apply</h2>
+            <p className="sub mt-1">After every refresh (every 30 minutes), new jobs that pass the filters and have a hiring email are written up and queued. Each email gets a CV tailored to that job. Companies you already contacted are skipped, and the daily cap below still applies.</p>
+          </div>
+          <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={!!s.autoApply} onChange={(e) => upd("autoApply", e.target.checked)} /> On
+          </label>
+        </div>
+        <div className="max-w-xs">
+          <label className="label">Only jobs posted within</label>
+          <select className="input" value={s.autoMaxAgeDays ?? 3} onChange={(e) => upd("autoMaxAgeDays", Number(e.target.value))}>
+            <option value={1}>24 hours</option>
+            <option value={3}>3 days</option>
+            <option value={7}>7 days</option>
+          </select>
+        </div>
+        {!s.ready && <p className="text-sm text-amber-700">SMTP is not working yet, so queued emails will wait until it is.</p>}
       </section>
 
       <section className="card space-y-5 p-6">

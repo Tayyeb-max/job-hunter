@@ -24,6 +24,8 @@ export function defaultSettings(): Settings {
     attachCv: true,
     cvFilename: "Tayyeb-Aslam-CV.pdf",
     phone: "",
+    autoApply: false,
+    autoMaxAgeDays: 3,
   };
 }
 

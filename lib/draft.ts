@@ -23,7 +23,8 @@ function cleanTitle(t: string): string {
   return role
     .replace(/^\*+|\*+$/g, "")
     .replace(/\s*[\(\[][^)\]]*[\)\]]/g, "")
-    .replace(/\s*[-–,]\s*(remote|hybrid|worldwide|anywhere).*$/i, "")
+    .replace(/\s*[—–]\s*.*$/, "") // "Role — Colombia / Remote": drop the location tail
+    .replace(/\s*[-,/]\s*(remote|hybrid|worldwide|anywhere|on-?site).*$/i, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80);
@@ -111,7 +112,7 @@ export function buildDraft(i: DraftInput): { subject: string; body: string } {
   );
 
   const body = [
-    greeting(to, job.company),
+    greeting(to, job.title.match(/^\s*\[([^\]]{2,60})\]/)?.[1] ?? job.company),
     "",
     `${opener} ${me}`,
     "",

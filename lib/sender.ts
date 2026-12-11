@@ -143,7 +143,9 @@ export function startBackground(): void {
   }, 30_000);
   setInterval(() => {
     refreshJobs()
-      .then((r) => console.log(`[job-hunter] auto-refresh: ${r.added} new, ${r.errors.length} source errors`))
+      .then(async (r) => {
+        console.log(`[job-hunter] auto-refresh: ${r.added} new, ${r.errors.length} source errors`);
+      })
       .catch((e) => console.error("[job-hunter] refresh failed:", e));
   }, 30 * 60_000);
   console.log("[job-hunter] background loops started");
