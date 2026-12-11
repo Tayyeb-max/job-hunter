@@ -18,8 +18,7 @@ const LOC_NO =
 
 function locOk(loc: string): boolean {
   if (!loc) return false;
-  if (/pakistan/i.test(loc)) return true;
-  return LOC_OK.test(loc) && !LOC_NO.test(loc);
+  return true; // every country is kept; the Jobs page filters by region (Pakistan, remote, or a chosen country)
 }
 
 async function getJson(url: string): Promise<unknown> {

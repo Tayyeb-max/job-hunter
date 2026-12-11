@@ -3,6 +3,7 @@ import { guarded } from "@/lib/api";
 import { readStore, updateStore } from "@/lib/store";
 import { refreshJobs } from "@/lib/refresh";
 import { evaluateJob } from "@/lib/filters";
+import { countriesIn } from "@/lib/countries";
 import { appliedIndex } from "@/lib/applied";
 import { buildDraft } from "@/lib/draft";
 import { pickFocus } from "@/lib/cvgen";
@@ -40,6 +41,9 @@ export const GET = guarded(async (req) => {
   const filter = u.searchParams.get("filter") || "ready";
   const ageParam = Number(u.searchParams.get("age") ?? 7);
   const age = [0, 1, 3, 7, 14, 30].includes(ageParam) ? ageParam : 7;
+  // region: "" = remote anywhere + on-site in Pakistan (default) | "world" = everything | "remote" | a country name
+  const region = u.searchParams.get("region") || "";
+  const anyCountry = region !== "";
   const q = (u.searchParams.get("q") || "").toLowerCase().trim();
   const page = Math.max(1, Number(u.searchParams.get("page")) || 1);
   const size = Math.min(100, Math.max(5, Number(u.searchParams.get("size")) || 30));
@@ -54,9 +58,15 @@ export const GET = guarded(async (req) => {
   const rows: Row[] = [];
   let ready = 0;
   let forms = 0;
-  const seenCo = new Set<string>();
+  const countryCount = new Map<string, number>();
   for (const j of store.jobs) {
-    const v = evaluateJob(j, age);
+    const v = evaluateJob(j, age, Date.now(), anyCountry);
+    const jc = countriesIn(`${j.location || ""} ${j.title}`);
+    const isRem = j.remote || /remote|anywhere|worldwide|global|distributed/i.test(`${j.location || ""} ${j.title}`);
+    const vAny = anyCountry ? v : evaluateJob(j, age, Date.now(), true);
+    if (vAny.eligible && j.status !== "sent" && j.status !== "skipped") for (const c of jc) countryCount.set(c, (countryCount.get(c) ?? 0) + 1);
+    if (region === "remote" && !isRem) continue;
+    if (region && region !== "world" && region !== "remote" && !jc.includes(region)) continue;
     const open = j.status !== "sent" && j.status !== "skipped";
     const dup = v.eligible && v.email ? idx.check(j, v.email) : v.eligible ? idx.check(j, "") : null;
     const isReady = v.eligible && !!v.email && !dup && open;
@@ -77,6 +87,8 @@ export const GET = guarded(async (req) => {
     ready,
     forms,
     age,
+    region,
+    countries: [...countryCount.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
     page,
     size,
     jobs: rows.slice((page - 1) * size, page * size),

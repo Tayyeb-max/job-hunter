@@ -121,7 +121,7 @@ export default function Settings() {
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold">Auto-apply</h2>
-            <p className="sub mt-1">After every refresh (every 30 minutes), new jobs that pass the filters and have a hiring email are written up and queued. Each email gets a CV tailored to that job. Companies you already contacted are skipped, and the daily cap below still applies.</p>
+            <p className="sub mt-1">After every refresh (every 15 minutes), new jobs that pass the filters and have a hiring email are written up and queued. Each email gets a CV tailored to that job. Companies you already contacted are skipped, and the daily cap below still applies.</p>
           </div>
           <label className="flex shrink-0 items-center gap-2 text-sm font-medium">
             <input type="checkbox" checked={!!s.autoApply} onChange={(e) => upd("autoApply", e.target.checked)} /> On

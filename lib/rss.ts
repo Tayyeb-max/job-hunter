@@ -1,7 +1,7 @@
 import Parser from "rss-parser";
 import type { Job } from "./types";
-import { extractEmails, extractLocation, extractSalary, matchScore } from "./extract";
-import { fetchRemoteOk, fetchArbeitnow, fetchRemotive, fetchJobicyApi, fetchHimalayasApi, fetchRemoteFirstJobs, fetchGreenhouseBoard, fetchWorkingNomads, fetchLinkedInGuest } from "./apis";
+import { cleanEmails, extractEmails, extractLocation, extractSalary, matchScore } from "./extract";
+import { fetchRemoteOk, fetchArbeitnow, fetchRemotive, fetchJobicyApi, fetchHimalayasApi, fetchRemoteFirstJobs, fetchGreenhouseBoard, fetchWorkingNomads, fetchLinkedInGuest, fetchWorkable, fetchLaraJobs, fetchHimalayasSearch, fetchNoFluffJobs, fetchLandingJobs, fetchNoDesk } from "./apis";
 import { scrapeJobicyHtml, extractEmailsFromHtml } from "./html";
 import { discoverFromSitemap } from "./sitemap";
 import { allowedByRobots } from "./robots";
@@ -33,30 +33,37 @@ const HOUR = 60 * 60 * 1000;
  */
 export const FEED_SOURCES: FeedSource[] = [
   // --- RSS feeds (verified HTTP 200, 10 Dec 2026) ---
-  { name: "We Work Remotely — Programming", url: "https://weworkremotely.com/categories/remote-programming-jobs.rss", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
-  { name: "We Work Remotely — Full-Stack", url: "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
-  { name: "We Work Remotely — Front-End", url: "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
-  { name: "We Work Remotely — Back-End", url: "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
-  { name: "We Work Remotely — All Jobs", url: "https://weworkremotely.com/remote-jobs.rss", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
-  { name: "Jobicy (RSS)", url: "https://jobicy.com/feed/job_feed", kind: "rss", minIntervalMs: HOUR },
-  { name: "Himalayas (RSS)", url: "https://himalayas.app/jobs/rss", kind: "rss", minIntervalMs: HOUR },
-  { name: "Jobspresso", url: "https://jobspresso.co/feed/", kind: "rss", minIntervalMs: 30 * 60 * 1000 },
+  { name: "We Work Remotely — Programming", url: "https://weworkremotely.com/categories/remote-programming-jobs.rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "We Work Remotely — Full-Stack", url: "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "We Work Remotely — Front-End", url: "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "We Work Remotely — Back-End", url: "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "We Work Remotely — All Jobs", url: "https://weworkremotely.com/remote-jobs.rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "Jobicy (RSS)", url: "https://jobicy.com/feed/job_feed", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "Himalayas (RSS)", url: "https://himalayas.app/jobs/rss", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
+  { name: "Jobspresso", url: "https://jobspresso.co/feed/", kind: "rss", minIntervalMs: 15 * 60 * 1000 },
   // --- Public JSON APIs (free, no key — see lib/apis.ts) ---
-  { name: "RemoteOK (API)", url: "https://remoteok.com/api", kind: "json", minIntervalMs: 30 * 60 * 1000, meta: { api: "remoteok" } },
-  { name: "Arbeitnow (API)", url: "https://www.arbeitnow.com/api/job-board-api", kind: "json", minIntervalMs: HOUR, meta: { api: "arbeitnow" } },
+  { name: "RemoteOK (API)", url: "https://remoteok.com/api", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "remoteok" } },
+  { name: "Arbeitnow (API)", url: "https://www.arbeitnow.com/api/job-board-api", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "arbeitnow" } },
   { name: "Remotive (API)", url: "https://remotive.com/api/remote-jobs", kind: "json", minIntervalMs: 6 * HOUR, meta: { api: "remotive" } },
-  { name: "Jobicy (API)", url: "https://jobicy.com/api/v2/remote-jobs?count=100", kind: "json", minIntervalMs: HOUR, meta: { api: "jobicy" } },
-  { name: "Himalayas (API)", url: "https://himalayas.app/jobs/api?limit=100", kind: "json", minIntervalMs: HOUR, meta: { api: "himalayas" } },
-  { name: "Remote First Jobs (API)", url: "https://remotefirstjobs.com/api/search-jobs?category=software_development", kind: "json", minIntervalMs: 30 * 60 * 1000, meta: { api: "remotefirstjobs" } },
+  { name: "Jobicy (API)", url: "https://jobicy.com/api/v2/remote-jobs?count=100", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "jobicy" } },
+  { name: "Himalayas (API)", url: "https://himalayas.app/jobs/api?limit=100", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "himalayas" } },
+  { name: "Remote First Jobs (API)", url: "https://remotefirstjobs.com/api/search-jobs?category=software_development", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "remotefirstjobs" } },
   // --- ATS public board APIs (per-company, no key) ---
-  { name: "Working Nomads (API)", url: "https://www.workingnomads.com/api/exposed_jobs/", kind: "json", minIntervalMs: HOUR, meta: { api: "workingnomads" } },
-  { name: "LinkedIn (public search: Pakistan + worldwide remote)", url: "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobSearchResults/search", kind: "json", minIntervalMs: 6 * HOUR, meta: { api: "linkedin" } },
-  { name: "Company boards (Greenhouse, Lever, Ashby)", url: "https://boards-api.greenhouse.io", kind: "ats", minIntervalMs: 6 * HOUR, meta: { ats: "boards" } },
+  { name: "Workable job search (Pakistan + remote)", url: "https://jobs.workable.com/api/v1/jobs", kind: "json", minIntervalMs: 30 * 60 * 1000, meta: { api: "workable" } },
+  { name: "NoDesk (remote, worldwide)", url: "https://nodesk.co/sitemap-jobs.xml", kind: "json", minIntervalMs: 2 * HOUR, meta: { api: "nodesk" } },
+  { name: "NoFluffJobs (Europe)", url: "https://nofluffjobs.com/api/posting", kind: "json", minIntervalMs: HOUR, meta: { api: "nofluff" } },
+  { name: "Landing.jobs (Europe, relocation)", url: "https://landing.jobs/api/v1/jobs", kind: "json", minIntervalMs: HOUR, meta: { api: "landing" } },
+  { name: "Berlin Startup Jobs", url: "https://berlinstartupjobs.com/engineering/feed/", kind: "rss", minIntervalMs: HOUR, meta: { location: "Berlin, Germany" } },
+  { name: "LaraJobs (Laravel/PHP)", url: "https://larajobs.com/api/jobs", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "larajobs" } },
+  { name: "Himalayas keyword search", url: "https://himalayas.app/jobs/api/search", kind: "json", minIntervalMs: HOUR, meta: { api: "himalayas-search" } },
+  { name: "Working Nomads (API)", url: "https://www.workingnomads.com/api/exposed_jobs/", kind: "json", minIntervalMs: 15 * 60 * 1000, meta: { api: "workingnomads" } },
+  { name: "LinkedIn (public search: Pakistan + worldwide remote)", url: "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobSearchResults/search", kind: "json", minIntervalMs: 3 * HOUR, meta: { api: "linkedin" } },
+  { name: "Company boards (Greenhouse, Lever, Ashby)", url: "https://boards-api.greenhouse.io", kind: "ats", minIntervalMs: 3 * HOUR, meta: { ats: "boards" } },
   // --- GitHub + Hacker News (public APIs) ---
-  { name: "GitHub — velrino/jobs (worldwide)", url: "https://api.github.com/repos/velrino/jobs/issues", kind: "github", minIntervalMs: 30 * 60 * 1000 },
+  { name: "GitHub — velrino/jobs (worldwide)", url: "https://api.github.com/repos/velrino/jobs/issues", kind: "github", minIntervalMs: 15 * 60 * 1000 },
   { name: "Hacker News — Who is hiring? (Dec 2026)", url: "https://hn.algolia.com/api/v1/search", kind: "hn", minIntervalMs: 6 * HOUR },
   // --- HTML scraping (cheerio, robots.txt-checked allow-list) ---
-  { name: "Jobicy (HTML)", url: "https://jobicy.com/jobs/", kind: "html", minIntervalMs: HOUR, meta: { scraper: "jobicy" } },
+  { name: "Jobicy (HTML)", url: "https://jobicy.com/jobs/", kind: "html", minIntervalMs: 15 * 60 * 1000, meta: { scraper: "jobicy" } },
   // --- Sitemap discovery ---
   { name: "Jobicy (sitemap)", url: "https://jobicy.com/sitemap.xml", kind: "sitemap", minIntervalMs: 6 * HOUR, meta: { pattern: "/jobs/\d+-" } },
   { name: "RemoteOK (sitemap)", url: "https://remoteok.com/sitemap.xml", kind: "sitemap", minIntervalMs: 6 * HOUR, meta: { pattern: "/remote-jobs/" } },
@@ -99,7 +106,7 @@ export function buildJob(
 ): Job {
   const jobText = `${opts.title} ${opts.description}`;
   const { score, matched } = matchScore(jobText, cvSkills);
-  const emails = extractEmails(opts.description);
+  const emails = cleanEmails(extractEmails(opts.description), opts.link);
   const { location, remote } = extractLocation(jobText);
   return {
     id: `${slugify(opts.title)}-${slugify(opts.link)}`.slice(0, 120),
@@ -325,6 +332,12 @@ async function fetchSource(source: FeedSource, cvSkills: string[]): Promise<Job[
         case "jobicy": return fetchJobicyApi(cvSkills, source.name);
         case "himalayas": return fetchHimalayasApi(cvSkills, source.name);
         case "remotefirstjobs": return fetchRemoteFirstJobs(cvSkills, source.name);
+        case "workable": return fetchWorkable(cvSkills, source.name);
+        case "nodesk": return fetchNoDesk(cvSkills, source.name);
+        case "nofluff": return fetchNoFluffJobs(cvSkills, source.name);
+        case "landing": return fetchLandingJobs(cvSkills, source.name);
+        case "larajobs": return fetchLaraJobs(cvSkills, source.name);
+        case "himalayas-search": return fetchHimalayasSearch(cvSkills, source.name);
         case "workingnomads": return fetchWorkingNomads(cvSkills, source.name);
         case "linkedin": return fetchLinkedInGuest(cvSkills, source.name);
         default: return [];
@@ -378,6 +391,13 @@ export async function fetchJobsFromFeeds(cvSkills: string[]): Promise<FetchResul
     lastFetchAt.set(source.name, Date.now());
     try {
       const found = await fetchSource(source, cvSkills);
+      for (const j of found) {
+        // A regional board (e.g. Berlin Startup Jobs) lists the place once for the whole feed.
+        if (source.meta?.location && !j.remote) j.location = source.meta.location;
+        // "Role // Company" titles.
+        const m = j.title.match(/^(.*?)\s+\/\/\s+(.+)$/);
+        if (m && source.meta?.location) { j.title = m[1].trim(); j.company = m[2].trim(); }
+      }
       fetched += found.length;
       jobs.push(...found);
     } catch (err) {
@@ -400,8 +420,17 @@ export async function enrichEmailsFromApplyPages(jobs: Job[]): Promise<void> {
   // Every job that passes the filters (30-day window) and has no email yet, newest first.
   const targets = jobs
     .filter((j) => j.emails.length === 0 && evaluateJob(j, 30).eligible)
-    .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0))
-    .slice(0, 250);
+    .sort((a, b) => (Date.parse(b.pubDate) || 0) - (Date.parse(a.pubDate) || 0));
+  // Spread the 250 lookups over all sources so one huge board cannot use them all.
+  const perSource = new Map<string, number>();
+  const picked = targets.filter((j) => {
+    const n = perSource.get(j.source) ?? 0;
+    if (n >= 25) return false;
+    perSource.set(j.source, n + 1);
+    return true;
+  });
+  targets.length = 0;
+  targets.push(...picked.slice(0, 250));
   const CONCURRENCY = 10;
   let index = 0;
 
@@ -419,7 +448,7 @@ export async function enrichEmailsFromApplyPages(jobs: Job[]): Promise<void> {
         if (!res.ok) continue;
         const html = await res.text();
         // cheerio: mailto: links first, then regex over visible text.
-        const emails = extractEmailsFromHtml(html);
+        const emails = cleanEmails(extractEmailsFromHtml(html), job.link);
         if (emails.length > 0) {
           job.emails = emails;
           job.emailSource = "apply-page";

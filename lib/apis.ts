@@ -328,3 +328,252 @@ export async function fetchGreenhouseBoard(
   }
   return jobs;
 }
+
+/**
+ * Workable's public job search (jobs.workable.com) covers every company that posts
+ * on Workable, and it can filter by country, so Pakistan on-site / hybrid / remote
+ * roles show up here. Keeps Pakistan-located roles and roles with no country limit.
+ */
+const WORLD_COUNTRIES = [
+  "Germany", "Netherlands", "United Arab Emirates", "Saudi Arabia", "Qatar", "Kuwait", "Bahrain", "Oman", "United Kingdom", "Ireland",
+  "Canada", "Australia", "New Zealand", "Singapore", "Malaysia", "Turkey", "Egypt", "Jordan", "Spain", "Portugal", "France", "Italy",
+  "Poland", "Sweden", "Norway", "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Czechia", "Romania", "Estonia", "Lithuania",
+  "United States", "India", "Brazil", "Mexico", "Philippines", "Nigeria", "Kenya", "South Africa", "Japan", "Hong Kong",
+];
+const WK_QUERIES = ["full stack developer", "laravel", "php developer", "node.js", "next.js", "react developer", "mern", "backend developer", "frontend developer", "web developer", "software engineer"];
+export async function fetchWorkable(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const seen = new Set<string>();
+  const out: Job[] = [];
+  const searches: { q: string; extra: string }[] = [];
+  for (const q of WK_QUERIES) {
+    searches.push({ q, extra: "&location=Pakistan" });
+    searches.push({ q, extra: "&workplace=remote" });
+  }
+  // Countries where an English-speaking developer can reasonably relocate to work on-site.
+  for (const c of WORLD_COUNTRIES) {
+    for (const q of ["full stack developer", "software engineer", "backend developer"]) searches.push({ q, extra: `&location=${encodeURIComponent(c)}` });
+  }
+  for (const { q, extra } of searches) {
+    let token = "";
+    for (let page = 0; page < (extra.includes("Pakistan") || extra.includes("remote") ? 6 : 2); page++) {
+      let data: { jobs?: Record<string, any>[]; nextPageToken?: string };
+      try {
+        data = (await fetchJson(`https://jobs.workable.com/api/v1/jobs?query=${encodeURIComponent(q)}${extra}${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`)) as typeof data;
+      } catch {
+        break;
+      }
+      for (const x of data.jobs ?? []) {
+        const country = String(x.location?.countryName ?? "");
+        const dedupe = `${x.company?.title}|${x.title}`.toLowerCase();
+        if (!x.url || seen.has(x.url) || seen.has(dedupe)) continue;
+        seen.add(x.url);
+        seen.add(dedupe);
+        const where = [x.location?.city, country].filter(Boolean).join(", ") || "Worldwide";
+        const job = buildJob(
+          {
+            title: String(x.title),
+            company: String(x.company?.title ?? "Unknown"),
+            link: String(x.url),
+            pubDate: String(x.created ?? x.updated ?? ""),
+            source: sourceName,
+            description: `${stripHtml(String(x.description ?? ""))} Location: ${where}. ${x.workplace ?? ""}`,
+          },
+          cvSkills
+        );
+        job.location = `${where}${x.workplace ? ` (${String(x.workplace).replace("_", "-")})` : ""}`;
+        job.remote = x.workplace === "remote";
+        out.push(job);
+      }
+      token = data.nextPageToken ?? "";
+      if (!token) break;
+    }
+  }
+  return out;
+}
+
+/** LaraJobs (Laravel / PHP jobs) — the public JSON that Laravel News embeds. */
+export async function fetchLaraJobs(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const data = (await fetchJson("https://larajobs.com/api/jobs")) as { data?: Record<string, any>[] };
+  return (data.data ?? [])
+    .filter((x) => x.url && x.title)
+    .map((x) => {
+      const tags = (x.tags ?? []).map((t: { name: string }) => t.name).join(", ");
+      const job = buildJob(
+        {
+          title: String(x.title),
+          company: String(x.organization ?? "Unknown"),
+          link: String(x.url).replace(/\?utm_[^#]*/, ""),
+          pubDate: String(x.published_at ?? ""),
+          source: sourceName,
+          description: `${x.title}. Location: ${x.location ?? ""}. ${x.type ?? ""}. Tags: ${tags}. ${x.salary ?? ""}`,
+        },
+        cvSkills
+      );
+      job.location = String(x.location ?? "");
+      job.salary = String(x.salary ?? "");
+      job.remote = /remote|anywhere|worldwide/i.test(job.location);
+      return job;
+    });
+}
+
+/** Himalayas keyword search (the browse feed only shows the newest 20 per page). */
+const HIM_QUERIES = ["laravel", "php", "node.js", "next.js", "react", "full stack", "mern", "typescript", "nestjs", "backend developer"];
+export async function fetchHimalayasSearch(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const seen = new Set<string>();
+  const out: Job[] = [];
+  for (const q of HIM_QUERIES) {
+    for (let page = 1; page <= 4; page++) {
+      let data: { jobs?: Record<string, unknown>[] };
+      try {
+        data = (await fetchJson(`https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&sort=recent&page=${page}`)) as typeof data;
+      } catch {
+        break;
+      }
+      if (!data.jobs?.length) break;
+      for (const item of data.jobs) {
+        const url = String(item.applicationLink ?? item.guid ?? "");
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        const raw = item.pubDate;
+        const ms = typeof raw === "number" ? (raw < 1e12 ? raw * 1000 : raw) : Date.parse(String(raw ?? ""));
+        const job = buildJob(
+          {
+            title: String(item.title ?? "Untitled role"),
+            company: String(item.companyName ?? "Unknown"),
+            link: url.startsWith("http") ? url : `https://himalayas.app${url}`,
+            pubDate: Number.isNaN(ms) ? "" : new Date(ms).toISOString(),
+            source: sourceName,
+            description: stripHtml(String(item.description ?? item.excerpt ?? "")),
+          },
+          cvSkills
+        );
+        job.salary = salaryRange(item.minSalary as number | null, item.maxSalary as number | null, item.currency === "USD" ? "$" : String(item.currency ?? "$"));
+        const restrictions = item.locationRestrictions as string[] | undefined;
+        job.location = restrictions?.length ? restrictions.join(", ") : "Worldwide";
+        job.remote = true;
+        out.push(job);
+      }
+    }
+  }
+  return out;
+}
+
+/** NoFluffJobs (Poland, Czechia, Hungary, Spain...): dev roles only. "Remote" there often means "from that country". */
+export async function fetchNoFluffJobs(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const data = (await fetchJson("https://nofluffjobs.com/api/posting")) as { postings?: Record<string, any>[] };
+  const out: Job[] = [];
+  for (const x of data.postings ?? []) {
+    if (!["backend", "fullstack", "frontend", "mobile"].includes(String(x.category))) continue;
+    if (!x.url || !x.title) continue;
+    const places = (x.location?.places ?? []) as { city?: string; country?: { name?: string } }[];
+    const countries = [...new Set(places.map((p) => p.country?.name).filter(Boolean))] as string[];
+    const cities = [...new Set(places.map((p) => p.city).filter(Boolean))].slice(0, 3) as string[];
+    const where = [cities.join(", "), countries.join(", ")].filter(Boolean).join(", ") || (x.regions ?? []).join(", ");
+    const sal = x.salary && x.salary.from ? `${x.salary.from}-${x.salary.to} ${x.salary.currency}/${String(x.salary.period ?? "").toLowerCase()}` : "";
+    const job = buildJob(
+      {
+        title: String(x.title),
+        company: String(x.name ?? "Unknown"),
+        link: `https://nofluffjobs.com/job/${x.url}`,
+        pubDate: x.posted ? new Date(Number(x.posted)).toISOString() : "",
+        source: sourceName,
+        description: `${x.title}. ${x.technology ?? ""}. ${(x.seniority ?? []).join(", ")}. Location: ${where}. ${x.fullyRemote ? "Fully remote." : ""} ${sal}`,
+      },
+      cvSkills
+    );
+    job.location = x.fullyRemote ? `Remote${where ? ` (${where})` : ""}` : where;
+    job.remote = !!x.fullyRemote;
+    job.salary = sal;
+    out.push(job);
+  }
+  return out;
+}
+
+/** Landing.jobs (Portugal and Europe, many roles offer relocation). */
+export async function fetchLandingJobs(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const out: Job[] = [];
+  for (let page = 0; page < 12; page++) {
+    let data: Record<string, any>[];
+    try {
+      data = (await fetchJson(`https://landing.jobs/api/v1/jobs?limit=50&offset=${page * 50}`)) as Record<string, any>[];
+    } catch {
+      break;
+    }
+    if (!Array.isArray(data) || !data.length) break;
+    for (const x of data) {
+      if (!x.url || !x.title) continue;
+      const locs = ((x.locations ?? []) as { city?: string; country_code?: string }[]).map((l) => [l.city, l.country_code].filter(Boolean).join(", ")).join(" / ");
+      const job = buildJob(
+        {
+          title: String(x.title),
+          company: String(x.url).match(/landing\.jobs\/at\/([^/]+)/)?.[1]?.replace(/-/g, " ") ?? "Unknown",
+          link: String(x.url),
+          pubDate: String(x.published_at ?? x.created_at ?? ""),
+          source: sourceName,
+          description: `${stripHtml(String(x.role_description ?? ""))} ${stripHtml(String(x.main_requirements ?? ""))} Tags: ${(x.tags ?? []).join(", ")}. ${x.relocation_paid ? "Relocation paid." : ""} Location: ${locs}`,
+        },
+        cvSkills
+      );
+      job.location = x.remote ? `Remote${locs ? ` (${locs})` : ""}` : locs;
+      job.remote = !!x.remote;
+      job.salary = x.gross_salary_low ? `${x.gross_salary_low}-${x.gross_salary_high} ${x.currency_code}/year` : "";
+      out.push(job);
+    }
+  }
+  return out;
+}
+
+/** Pages already read from sitemap-based boards (per process), so each refresh only reads new ones. */
+const sitemapSeen = new Set<string>();
+
+/**
+ * NoDesk: its sitemap lists ~6,500 remote jobs. Pick dev roles from the URL, then read each
+ * page's schema.org JobPosting (title, company, date, applicant countries).
+ */
+export async function fetchNoDesk(cvSkills: string[], sourceName: string): Promise<Job[]> {
+  const res = await fetch("https://nodesk.co/sitemap-jobs.xml", { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(30000) });
+  const xml = await res.text();
+  const DEV_SLUG = /(developer|engineer|full-?stack|back-?end|front-?end|php|laravel|node|react|next-?js|software|web-|mobile|typescript|javascript|devops)/i;
+  const OFF = /(senior|staff|principal|lead|director|head-of|manager|sales|marketing|account|recruit|designer|support|data-scien|machine-learning|ml-|security|sre)/i;
+  const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]).filter((u) => DEV_SLUG.test(u) && !OFF.test(u) && !sitemapSeen.has(u)).slice(0, 300);
+  const out: Job[] = [];
+  let i = 0;
+  async function worker() {
+    while (i < urls.length) {
+      const url = urls[i++];
+      sitemapSeen.add(url);
+      try {
+        const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) continue;
+        const page = await r.text();
+        for (const m of page.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/g)) {
+          let d: any;
+          try { d = JSON.parse(m[1]); } catch { continue; }
+          const posts = (Array.isArray(d) ? d : d["@graph"] ?? [d]).filter((x: any) => String(x?.["@type"]).includes("JobPosting"));
+          for (const p of posts) {
+            const countries = ([] as any[]).concat(p.applicantLocationRequirements ?? []).map((c) => c?.name).filter(Boolean);
+            const job = buildJob(
+              {
+                title: String(p.title),
+                company: String(p.hiringOrganization?.name ?? "Unknown"),
+                link: url,
+                pubDate: String(p.datePosted ?? ""),
+                source: sourceName,
+                description: `${stripHtml(String(p.description ?? ""))} Remote. ${countries.length ? `Open to: ${countries.join(", ")}.` : ""}`,
+              },
+              cvSkills
+            );
+            const anywhere = !countries.length || countries.some((c) => /anywhere|worldwide|global/i.test(c));
+            job.location = anywhere ? "Worldwide" : countries.join(", ");
+            job.remote = true;
+            out.push(job);
+          }
+        }
+      } catch {
+        /* unreachable page: skip */
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 8 }, () => worker()));
+  return out;
+}

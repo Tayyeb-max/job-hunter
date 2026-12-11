@@ -21,6 +21,27 @@ export function extractEmails(text: string): string[] {
   return out;
 }
 
+/**
+ * Drop addresses that belong to the job board itself (footer/contact addresses such as
+ * info@ or privacy@ of the site the posting is listed on) and role mailboxes nobody reads for hiring.
+ */
+export function cleanEmails(emails: string[], link: string): string[] {
+  let host = "";
+  try {
+    host = new URL(link).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    host = "";
+  }
+  const root = host.split(".").slice(-2).join(".");
+  const role = /^(info|privacy|security|legal|dpo|gdpr|abuse|press|media|sales|billing|mysalary|salesint|admin|webmaster|contact|hello\+|team\+)$/i;
+  return emails.filter((e) => {
+    const [local, domain] = e.toLowerCase().split("@");
+    if (root && (domain === root || domain.endsWith(`.${root}`))) return false; // the board's own address
+    if (role.test(local)) return false;
+    return true;
+  });
+}
+
 /** Skills we know how to recognise in CV text and job descriptions. */
 export const KNOWN_SKILLS = [
   "laravel", "php", "node.js", "nodejs", "express", "nestjs", "nest.js",

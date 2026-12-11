@@ -46,6 +46,7 @@ export async function hasMx(email: string): Promise<boolean> {
 
 let busy = false;
 
+
 /** Send at most one queued draft, honouring the daily cap and the delay between sends. */
 export async function processQueue(): Promise<string> {
   if (busy) return "busy";
@@ -141,12 +142,19 @@ export function startBackground(): void {
   setInterval(() => {
     processQueue().catch((e) => console.error("[job-hunter] queue error:", e));
   }, 30_000);
-  setInterval(() => {
+  // Jobs are posted all day, so look for new ones every 15 minutes (each source also has its own
+  // minimum gap, so heavy ones like company boards only run every few hours). The first pass runs
+  // 2 minutes after start so a restart does not leave a 15-minute blind spot.
+  let refreshing = false;
+  const pass = () => {
+    if (refreshing) return;
+    refreshing = true;
     refreshJobs()
-      .then(async (r) => {
-        console.log(`[job-hunter] auto-refresh: ${r.added} new, ${r.errors.length} source errors`);
-      })
-      .catch((e) => console.error("[job-hunter] refresh failed:", e));
-  }, 30 * 60_000);
+      .then((r) => console.log(`[job-hunter] auto-refresh: ${r.added} new, ${r.queued} queued, ${r.errors.length} source errors`))
+      .catch((e) => console.error("[job-hunter] refresh failed:", e))
+      .finally(() => { refreshing = false; });
+  };
+  setTimeout(pass, 2 * 60_000);
+  setInterval(pass, 15 * 60_000);
   console.log("[job-hunter] background loops started");
 }

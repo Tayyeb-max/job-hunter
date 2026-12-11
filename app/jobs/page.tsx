@@ -9,7 +9,7 @@ interface Row {
   status: string; emails: string[]; duplicate: string | null; hasDraft: boolean;
   verdict: { eligible: boolean; reasons: string[]; warns: string[]; email: string | null; channel?: "email" | "form" };
 }
-interface Resp { total: number; ready: number; forms?: number; jobs: Row[]; page: number; size: number; lastRefreshAt: string | null; hasProfile: boolean }
+interface Resp { countries?: { name: string; count: number }[]; total: number; ready: number; forms?: number; jobs: Row[]; page: number; size: number; lastRefreshAt: string | null; hasProfile: boolean }
 
 const TABS = [
   { id: "ready", label: "Ready" },
@@ -30,6 +30,7 @@ export default function Jobs() {
   const [filter, setFilter] = useState("ready");
   const [q, setQ] = useState("");
   const [age, setAge] = useState(7);
+  const [region, setRegion] = useState("");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,12 +41,17 @@ export default function Jobs() {
     setLoading(true);
     const mine = ++reqId.current;
     try {
-      const r = await api<Resp>(`/api/jobs?filter=${filter}&age=${age}&q=${encodeURIComponent(q)}&page=${page}&size=25`);
+      const r = await api<Resp>(`/api/jobs?filter=${filter}&age=${age}&region=${encodeURIComponent(region)}&q=${encodeURIComponent(q)}&page=${page}&size=25`);
       if (mine === reqId.current) { setData(r); setNote(""); } // ignore answers to older clicks
     } finally { if (mine === reqId.current) setLoading(false); }
-  }, [filter, age, q, page]);
+  }, [filter, age, region, q, page]);
 
   useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q]);
+  // Pick up jobs the server found in the background without a manual reload.
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) load(); }, 60_000);
+    return () => clearInterval(t);
+  }, [load]);
 
   async function refresh() {
     setNote("Fetching from all sources...");
@@ -100,6 +106,14 @@ export default function Jobs() {
             </button>
           ))}
         </div>
+        <select className="input max-w-[15rem]" value={region} onChange={(e) => { setRegion(e.target.value); setPage(1); }} title="Where should the job be?">
+          <option value="">Remote anywhere + Pakistan</option>
+          <option value="world">Whole world (any country)</option>
+          <option value="remote">Remote only</option>
+          <optgroup label="A specific country">
+            {(data?.countries ?? []).map((c) => <option key={c.name} value={c.name}>{c.name} ({c.count})</option>)}
+          </optgroup>
+        </select>
         <input className="input max-w-xs" placeholder="Search title, company, skill" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
       </div>
 
